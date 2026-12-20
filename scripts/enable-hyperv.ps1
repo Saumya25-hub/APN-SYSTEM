@@ -6,7 +6,10 @@
     Requires Administrator elevation AND explicit user confirmation.
     A reboot is required after enabling Hyper-V.
 #>
-param([switch]$Yes)
+param(
+    [switch]$Yes,
+    [switch]$AutoRestart
+)
 
 $ErrorActionPreference = "Stop"
 
@@ -19,15 +22,20 @@ if (-not $isAdmin) {
 $winver = Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion'
 if ($winver.EditionID -match 'Core') {
     Write-Error "Windows Home ($($winver.EditionID)) does not support Hyper-V. Upgrade to Windows Pro/Edu/Ent."
+    Pause
     exit 1
 }
 
 $cs = Get-CimInstance Win32_ComputerSystem
 $cpu = Get-CimInstance Win32_Processor | Select-Object -First 1
-Write-Host "OS Edition      : $($winver.EditionID) (Build $($winver.CurrentBuild))" -ForegroundColor Cyan
-Write-Host "Total RAM       : $([math]::Round($cs.TotalPhysicalMemory / 1GB, 2)) GB" -ForegroundColor Cyan
-Write-Host "Hypervisor      : $($cs.HypervisorPresent)" -ForegroundColor Cyan
-Write-Host "Firmware VT-x   : $($cpu.VirtualizationFirmwareEnabled)" -ForegroundColor Cyan
+Write-Host "===============================================" -ForegroundColor Cyan
+Write-Host " APNSYSTEM - 1-Click Hyper-V Setup" -ForegroundColor Cyan
+Write-Host "===============================================" -ForegroundColor Cyan
+Write-Host "OS Edition      : $($winver.EditionID) (Build $($winver.CurrentBuild))"
+Write-Host "Total RAM       : $([math]::Round($cs.TotalPhysicalMemory / 1GB, 2)) GB"
+Write-Host "Hypervisor      : $($cs.HypervisorPresent)"
+Write-Host "Firmware VT-x   : $($cpu.VirtualizationFirmwareEnabled)"
+Write-Host ""
 
 if (-not $cs.HypervisorPresent -and -not $cpu.VirtualizationFirmwareEnabled) {
     Write-Warning "CPU virtualization (VT-x / AMD-V / SVM) appears disabled in BIOS. Enable it first."
@@ -35,11 +43,11 @@ if (-not $cs.HypervisorPresent -and -not $cpu.VirtualizationFirmwareEnabled) {
 
 $feature = Get-WindowsOptionalFeature -Online -FeatureName Microsoft-Hyper-V-All
 if ($feature.State -eq "Enabled") {
-    Write-Host "Hyper-V (Microsoft-Hyper-V-All) is already ENABLED." -ForegroundColor Green
+    Write-Host "Hyper-V (Microsoft-Hyper-V-All) is already ENABLED! No reboot needed." -ForegroundColor Green
+    Start-Sleep -Seconds 2
     exit 0
 }
 
-Write-Host ""
 if (-not $Yes) {
     $ans = Read-Host "Type YES to enable Microsoft-Hyper-V-All (reboot required afterward)"
     if ($ans -ne "YES") {
@@ -48,5 +56,15 @@ if (-not $Yes) {
     }
 }
 
+Write-Host "Enabling Microsoft-Hyper-V-All... Please wait." -ForegroundColor Yellow
 Enable-WindowsOptionalFeature -Online -FeatureName Microsoft-Hyper-V-All -All -NoRestart
-Write-Host "Hyper-V enabled! Reboot your PC once to activate vmms and HyperVVmSeats." -ForegroundColor Green
+Write-Host "Hyper-V enabled successfully!" -ForegroundColor Green
+
+if ($AutoRestart) {
+    Write-Host "PC will restart in 15 seconds to complete Hyper-V setup (run 'shutdown /a' to cancel)." -ForegroundColor Yellow
+    shutdown.exe /r /t 15 /c "APNSYSTEM: Restarting to complete Hyper-V setup for multi-seat desktops."
+    Start-Sleep -Seconds 3
+} else {
+    Write-Host "Please restart your PC once to activate vmms and HyperVVmSeats." -ForegroundColor Cyan
+    Start-Sleep -Seconds 3
+}

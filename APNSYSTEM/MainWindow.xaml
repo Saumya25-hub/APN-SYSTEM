@@ -462,6 +462,8 @@
                                         <Button Content="Run Deep Scan" Style="{StaticResource PrimaryButton}" Command="{Binding RunDeepScanCommand}" Margin="0,0,8,6"/>
                                         <Button Content="Check Service" Style="{StaticResource DarkButton}" Command="{Binding CheckServiceCommand}" Margin="0,0,8,6"/>
                                         <Button Content="Validate Displays" Style="{StaticResource DarkButton}" Command="{Binding ValidateDisplayCommand}" Margin="0,0,8,6"/>
+                                        <Button Content="Enable Hyper-V (1-Click)" Style="{StaticResource SuccessButton}" Command="{Binding EnableHyperVCommand}" Margin="0,0,8,6"/>
+                                        <Button Content="Install Service (1-Click)" Style="{StaticResource DarkButton}" Command="{Binding InstallServiceCommand}" Margin="0,0,8,6"/>
                                         <Button Content="Emergency Restore" Style="{StaticResource GhostDangerButton}" Padding="12,6" Command="{Binding EmergencyRestoreCommand}" Margin="0,0,0,6"/>
                                     </WrapPanel>
                                     <TextBlock Text="{Binding LastActionMessage}" FontSize="11.5" Foreground="#94A3B8" Margin="0,6,0,0" TextWrapping="Wrap"/>

@@ -1,4 +1,8 @@
 using System.Collections.ObjectModel;
+using System.ComponentModel;
+using System.Diagnostics;
+using System.IO;
+using System.Windows;
 using APNSYSTEM.Engine;
 using APNSYSTEM.Engine.Ipc;
 using APNSYSTEM.Engine.Models;
@@ -52,6 +56,8 @@ public sealed class EnginePanelViewModel : ObservableObject
     public RelayCommand RevokeConsentCommand { get; }
     public RelayCommand RefreshAuditCommand { get; }
     public RelayCommand ValidateDisplayCommand { get; }
+    public RelayCommand EnableHyperVCommand { get; }
+    public RelayCommand InstallServiceCommand { get; }
     public RelayCommand EmergencyRestoreCommand { get; }
 
     public EnginePanelViewModel()
@@ -68,6 +74,8 @@ public sealed class EnginePanelViewModel : ObservableObject
         RevokeConsentCommand = new RelayCommand(_ => RevokeConsent());
         RefreshAuditCommand = new RelayCommand(_ => RefreshAudit());
         ValidateDisplayCommand = new RelayCommand(_ => _ = ValidateDisplaysAsync());
+        EnableHyperVCommand = new RelayCommand(_ => EnableHyperVOneClick());
+        InstallServiceCommand = new RelayCommand(_ => InstallServiceOneClick());
         EmergencyRestoreCommand = new RelayCommand(_ => _ = EmergencyRestoreAsync());
 
         RefreshConsentState();
@@ -226,5 +234,154 @@ public sealed class EnginePanelViewModel : ObservableObject
         RefreshConsentState();
         RefreshAudit();
         LastActionMessage = "Emergency Restore triggered: consent revoked & Safe Bypass requested.";
+    }
+
+    private void EnableHyperVOneClick()
+    {
+        if (!ConsentGranted)
+        {
+            MessageBox.Show(
+                "Please review the Permission Manifest below and click 'Allow & Grant Consent' first.",
+                "APNSYSTEM — Consent Required",
+                MessageBoxButton.OK,
+                MessageBoxImage.Information);
+            return;
+        }
+
+        string? scriptPath = ResolveScriptPath("enable-hyperv.ps1");
+        if (scriptPath is null)
+        {
+            LastActionMessage = "Setup script not found: scripts\\enable-hyperv.ps1";
+            return;
+        }
+
+        MessageBoxResult choice = MessageBox.Show(
+            "This will launch PowerShell as Administrator (UAC prompt) to enable Windows Hyper-V (Microsoft-Hyper-V-All).\n\n" +
+            "• YES = Enable Hyper-V AND automatically restart PC (15s countdown)\n" +
+            "• NO = Enable Hyper-V ONLY (restart manually later)\n" +
+            "• Cancel = Do nothing",
+            "APNSYSTEM — 1-Click Hyper-V Setup",
+            MessageBoxButton.YesNoCancel,
+            MessageBoxImage.Question);
+
+        if (choice == MessageBoxResult.Cancel)
+        {
+            _localEngine.ConsentService.AppendAudit("HYPERV_SETUP_CANCELLED by user dialog");
+            LastActionMessage = "Hyper-V setup cancelled.";
+            return;
+        }
+
+        bool autoRestart = choice == MessageBoxResult.Yes;
+        string args = autoRestart
+            ? $"-NoProfile -ExecutionPolicy Bypass -File \"{scriptPath}\" -Yes -AutoRestart"
+            : $"-NoProfile -ExecutionPolicy Bypass -File \"{scriptPath}\" -Yes";
+
+        RunElevatedPowerShell(args, "HYPERV_SETUP_LAUNCHED", "Hyper-V setup launched in Administrator PowerShell.");
+    }
+
+    private void InstallServiceOneClick()
+    {
+        if (!ConsentGranted)
+        {
+            MessageBox.Show(
+                "Please review the Permission Manifest below and click 'Allow & Grant Consent' first.",
+                "APNSYSTEM — Consent Required",
+                MessageBoxButton.OK,
+                MessageBoxImage.Information);
+            return;
+        }
+
+        string? scriptPath = ResolveScriptPath("install-service.ps1");
+        if (scriptPath is null)
+        {
+            LastActionMessage = "Installer script not found: scripts\\install-service.ps1";
+            return;
+        }
+
+        string serviceExe = ResolveServiceExePath();
+        if (!File.Exists(serviceExe))
+        {
+            MessageBox.Show(
+                $"APNSYSTEM.Service.exe not found at:\n{serviceExe}\n\nBuild the solution first.",
+                "APNSYSTEM — Service Binary Missing",
+                MessageBoxButton.OK,
+                MessageBoxImage.Warning);
+            return;
+        }
+
+        MessageBoxResult confirm = MessageBox.Show(
+            "This will launch PowerShell as Administrator (UAC prompt) to register and start the Session 0 Windows Service (APNSYSTEM.Engine) with SY+BA Named Pipe security and crash recovery.\n\nProceed?",
+            "APNSYSTEM — 1-Click Service Install",
+            MessageBoxButton.YesNo,
+            MessageBoxImage.Question);
+
+        if (confirm != MessageBoxResult.Yes)
+        {
+            return;
+        }
+
+        string args = $"-NoProfile -ExecutionPolicy Bypass -File \"{scriptPath}\" -BinaryPath \"{serviceExe}\" -Yes";
+        RunElevatedPowerShell(args, "SERVICE_INSTALL_LAUNCHED", "Service installer launched in Administrator PowerShell.");
+    }
+
+    private void RunElevatedPowerShell(string arguments, string auditEvent, string successMessage)
+    {
+        try
+        {
+            var psi = new ProcessStartInfo
+            {
+                FileName = "powershell.exe",
+                Arguments = arguments,
+                UseShellExecute = true,
+                Verb = "runas"
+            };
+
+            Process.Start(psi);
+            _localEngine.ConsentService.AppendAudit($"{auditEvent} elevated=UAC_PROMPTED");
+            RefreshAudit();
+            LastActionMessage = successMessage;
+        }
+        catch (Win32Exception ex) when (ex.NativeErrorCode == 1223)
+        {
+            _localEngine.ConsentService.AppendAudit($"{auditEvent}_UAC_DECLINED");
+            RefreshAudit();
+            LastActionMessage = "Administrator permission (UAC) was declined by user.";
+        }
+        catch (Exception ex)
+        {
+            LastActionMessage = $"Failed to launch elevated PowerShell: {ex.Message}";
+        }
+    }
+
+    private static string? ResolveScriptPath(string fileName)
+    {
+        string localCandidate = Path.Combine(AppContext.BaseDirectory, "scripts", fileName);
+        if (File.Exists(localCandidate)) return localCandidate;
+
+        DirectoryInfo? dir = new(AppContext.BaseDirectory);
+        while (dir is not null)
+        {
+            string repoCandidate = Path.Combine(dir.FullName, "scripts", fileName);
+            if (File.Exists(repoCandidate)) return repoCandidate;
+            dir = dir.Parent;
+        }
+
+        return null;
+    }
+
+    private static string ResolveServiceExePath()
+    {
+        string sibling = Path.Combine(AppContext.BaseDirectory, "APNSYSTEM.Service.exe");
+        if (File.Exists(sibling)) return sibling;
+
+        DirectoryInfo? dir = new(AppContext.BaseDirectory);
+        while (dir is not null)
+        {
+            string repoCandidate = Path.Combine(dir.FullName, "APNSYSTEM.Service", "bin", "Debug", "net10.0-windows", "APNSYSTEM.Service.exe");
+            if (File.Exists(repoCandidate)) return repoCandidate;
+            dir = dir.Parent;
+        }
+
+        return sibling;
     }
 }
