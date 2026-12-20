@@ -470,6 +470,29 @@
                                 </StackPanel>
                             </Border>
 
+                            <Border Style="{StaticResource PanelBorder}" Padding="14" Margin="0,0,0,12">
+                                <StackPanel>
+                                    <TextBlock Text="VMWARE WORKSTATION — 2-SEAT ORCHESTRATOR" Style="{StaticResource SectionLabel}" Margin="0,0,0,6"/>
+                                    <TextBlock Text="{Binding VMwareStatus}" FontSize="12" FontWeight="SemiBold" Foreground="#60A5FA" Margin="0,0,0,8" TextWrapping="Wrap"/>
+
+                                    <Grid Margin="0,0,0,8">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="Auto"/>
+                                        </Grid.ColumnDefinitions>
+                                        <TextBox Text="{Binding Seat2VmxPath, UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource DarkTextBox}" Margin="0,0,8,0"/>
+                                        <Button Grid.Column="1" Content="Browse .vmx" Style="{StaticResource DarkButton}" Command="{Binding BrowseVmxCommand}"/>
+                                    </Grid>
+
+                                    <WrapPanel>
+                                        <Button Content="Check VMware" Style="{StaticResource DarkButton}" Command="{Binding CheckVMwareCommand}" Margin="0,0,8,4"/>
+                                        <Button Content="Start Seat VM" Style="{StaticResource SuccessButton}" Command="{Binding StartVMwareSeatCommand}" Margin="0,0,8,4"/>
+                                        <Button Content="Fullscreen (-X)" Style="{StaticResource PrimaryButton}" Command="{Binding FullscreenVMwareSeatCommand}" Margin="0,0,8,4"/>
+                                        <Button Content="Stop VM" Style="{StaticResource GhostDangerButton}" Padding="12,6" Command="{Binding StopVMwareSeatCommand}" Margin="0,0,0,4"/>
+                                    </WrapPanel>
+                                </StackPanel>
+                            </Border>
+
                             <Border Style="{StaticResource PanelBorder}" Padding="14">
                                 <StackPanel>
                                     <TextBlock Text="EXPLICIT PERMISSION &amp; CONSENT GATE" Style="{StaticResource SectionLabel}" Margin="0,0,0,6"/>

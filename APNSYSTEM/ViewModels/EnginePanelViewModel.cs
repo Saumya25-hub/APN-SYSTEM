@@ -18,6 +18,7 @@ public sealed class EnginePanelViewModel : ObservableObject
 {
     private readonly EngineHost _localEngine = new();
     private readonly EngineIpcClient _ipcClient = new();
+    private readonly VMwareSeatService _vmwareService = new();
 
     private string _serviceStatus = "Checking service...";
     private bool _serviceConnected;
@@ -31,6 +32,8 @@ public sealed class EnginePanelViewModel : ObservableObject
     private string _hyperVState = "-";
     private string _safeBypassState = "-";
     private string _lastActionMessage = "Ready.";
+    private string _vmwareStatus = "Checking VMware Workstation...";
+    private string _seat2VmxPath = string.Empty;
 
     public ObservableCollection<PermissionItem> Permissions { get; } = [];
     public ObservableCollection<string> Warnings { get; } = [];
@@ -49,6 +52,8 @@ public sealed class EnginePanelViewModel : ObservableObject
     public string HyperVState { get => _hyperVState; private set => SetProperty(ref _hyperVState, value); }
     public string SafeBypassState { get => _safeBypassState; private set => SetProperty(ref _safeBypassState, value); }
     public string LastActionMessage { get => _lastActionMessage; private set => SetProperty(ref _lastActionMessage, value); }
+    public string VMwareStatus { get => _vmwareStatus; private set => SetProperty(ref _vmwareStatus, value); }
+    public string Seat2VmxPath { get => _seat2VmxPath; set => SetProperty(ref _seat2VmxPath, value); }
 
     public RelayCommand RunDeepScanCommand { get; }
     public RelayCommand CheckServiceCommand { get; }
@@ -59,6 +64,11 @@ public sealed class EnginePanelViewModel : ObservableObject
     public RelayCommand EnableHyperVCommand { get; }
     public RelayCommand InstallServiceCommand { get; }
     public RelayCommand EmergencyRestoreCommand { get; }
+    public RelayCommand CheckVMwareCommand { get; }
+    public RelayCommand BrowseVmxCommand { get; }
+    public RelayCommand StartVMwareSeatCommand { get; }
+    public RelayCommand FullscreenVMwareSeatCommand { get; }
+    public RelayCommand StopVMwareSeatCommand { get; }
 
     public EnginePanelViewModel()
     {
@@ -77,9 +87,15 @@ public sealed class EnginePanelViewModel : ObservableObject
         EnableHyperVCommand = new RelayCommand(_ => EnableHyperVOneClick());
         InstallServiceCommand = new RelayCommand(_ => InstallServiceOneClick());
         EmergencyRestoreCommand = new RelayCommand(_ => _ = EmergencyRestoreAsync());
+        CheckVMwareCommand = new RelayCommand(_ => RefreshVMwareStatus());
+        BrowseVmxCommand = new RelayCommand(_ => BrowseVmxFile());
+        StartVMwareSeatCommand = new RelayCommand(_ => StartVMwareSeat());
+        FullscreenVMwareSeatCommand = new RelayCommand(_ => FullscreenVMwareSeat());
+        StopVMwareSeatCommand = new RelayCommand(_ => StopVMwareSeat());
 
         RefreshConsentState();
         RunDeepScan();
+        RefreshVMwareStatus();
         _ = CheckServiceAsync();
     }
 
@@ -383,5 +399,79 @@ public sealed class EnginePanelViewModel : ObservableObject
         }
 
         return sibling;
+    }
+
+    private void RefreshVMwareStatus()
+    {
+        VMwareStatus status = _vmwareService.GetStatus();
+        VMwareStatus = status.Message;
+        if (string.IsNullOrWhiteSpace(Seat2VmxPath) && status.RunningVmxPaths.Count > 0)
+        {
+            Seat2VmxPath = status.RunningVmxPaths[0];
+        }
+    }
+
+    private void BrowseVmxFile()
+    {
+        var dialog = new Microsoft.Win32.OpenFileDialog
+        {
+            Title = "Select VMware Seat VM (.vmx)",
+            Filter = "VMware Virtual Machine (*.vmx)|*.vmx|All Files (*.*)|*.*",
+            CheckFileExists = true
+        };
+
+        if (dialog.ShowDialog() == true)
+        {
+            Seat2VmxPath = dialog.FileName;
+            LastActionMessage = $"Selected VMX: {Seat2VmxPath}";
+        }
+    }
+
+    private void StartVMwareSeat()
+    {
+        if (string.IsNullOrWhiteSpace(Seat2VmxPath))
+        {
+            LastActionMessage = "Select a .vmx file first using Browse.";
+            return;
+        }
+
+        VMwareActionResult res = _vmwareService.StartVm(Seat2VmxPath, showGui: true);
+        _localEngine.ConsentService.AppendAudit($"VMWARE_START ok={res.Ok} exit={res.ExitCode} vmx=\"{Seat2VmxPath}\"");
+        RefreshAudit();
+        RefreshVMwareStatus();
+        LastActionMessage = res.Ok
+            ? "VMware Seat VM started! Tip: VM -> Removable Devices -> connect Seat 2 KB/Mouse."
+            : $"VMware start failed: {res.Error}";
+    }
+
+    private void FullscreenVMwareSeat()
+    {
+        if (string.IsNullOrWhiteSpace(Seat2VmxPath))
+        {
+            LastActionMessage = "Select a .vmx file first using Browse.";
+            return;
+        }
+
+        bool ok = _vmwareService.LaunchFullscreen(Seat2VmxPath);
+        LastActionMessage = ok
+            ? "Launched VMware in fullscreen (-X)."
+            : "Could not launch vmware.exe (check path or VMX file).";
+    }
+
+    private void StopVMwareSeat()
+    {
+        if (string.IsNullOrWhiteSpace(Seat2VmxPath))
+        {
+            LastActionMessage = "Select a .vmx file first using Browse.";
+            return;
+        }
+
+        VMwareActionResult res = _vmwareService.StopVm(Seat2VmxPath, soft: true);
+        _localEngine.ConsentService.AppendAudit($"VMWARE_STOP ok={res.Ok} exit={res.ExitCode} vmx=\"{Seat2VmxPath}\"");
+        RefreshAudit();
+        RefreshVMwareStatus();
+        LastActionMessage = res.Ok
+            ? "VMware Seat VM stopped cleanly."
+            : $"VMware stop failed: {res.Error}";
     }
 }
