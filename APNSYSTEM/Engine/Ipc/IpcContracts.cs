@@ -92,6 +92,12 @@ public static class IpcCommands
     public const string RevokeConsent = "revoke_consent";
     public const string GetAuditTail = "get_audit_tail";
     public const string ApplyEngineConfig = "apply_engine_config";
+
+    // Phase E2 — Session & Process Orchestrator
+    public const string ListSessions = "list_sessions";
+    public const string RegisterSeatAgent = "register_seat_agent";
+    public const string ListSeatAgents = "list_seat_agents";
+    public const string StopSeatAgent = "stop_seat_agent";
 }
 
 public sealed record IpcRequest(
@@ -153,6 +159,32 @@ public sealed record AuditTailRequest(int LineCount = 50);
 public sealed record AuditTailResponse(
     string AuditLogPath,
     IReadOnlyList<string> Lines);
+
+public sealed record RegisterSeatAgentRequest(
+    int SeatNumber,
+    int SessionId,
+    string ExecutablePath,
+    string? Arguments = null,
+    bool AutoRestart = true);
+
+public sealed record StopSeatAgentRequest(int SeatNumber);
+
+public sealed record SeatAgentStatusDto(
+    int SeatNumber,
+    int SessionId,
+    string ExecutablePath,
+    string State,
+    int? ProcessId,
+    int RestartCount,
+    int ConsecutiveFailures,
+    DateTimeOffset? LastStartedAt,
+    string? LastError);
+
+public sealed record LaunchResultDto(
+    bool Launched,
+    int? ProcessId,
+    int Win32Error,
+    string Message);
 
 public sealed class EngineIpcClient(string pipeName = IpcProtocol.PipeName)
 {

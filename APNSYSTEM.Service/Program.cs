@@ -23,11 +23,14 @@ if (!consoleMode)
 
 builder.Services.AddSingleton(engineHost);
 builder.Services.AddSingleton(auditLogger);
+builder.Services.AddSingleton<SessionProcessOrchestrator>();
 builder.Services.AddSingleton(sp => new EngineCommandDispatcher(
     sp.GetRequiredService<EngineHost>(),
     sp.GetRequiredService<AuditLogger>(),
+    sp.GetRequiredService<SessionProcessOrchestrator>(),
     runningAsService,
     pipeSecurityMode));
+builder.Services.AddHostedService<SessionWatchdogService>();
 builder.Services.AddHostedService(sp => new NamedPipeIpcServer(
     sp.GetRequiredService<EngineCommandDispatcher>(),
     sp.GetRequiredService<AuditLogger>(),

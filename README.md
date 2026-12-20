@@ -22,8 +22,8 @@ A Windows 10 & Windows 11 multiseat control panel and engine built on **C# / .NE
 | :---: | :--- | :--- |
 | **E0** | Deep OS/NT/WTS/CCD/SCM Scanner + Explicit Consent Gate + Backend Selector | **Done** |
 | **E1** | Session 0 Windows Service (`APNSYSTEM.Service`) + SDDL-hardened Named Pipe IPC + Audit Logger | **Done** |
-| **E2** | Session & Process Orchestrator (`WTSQueryUserToken`, `CreateProcessAsUser`, watchdog) | **Next** |
-| **E3** | Display Topology Engine (CCD `SetDisplayConfig` + `SDC_VALIDATE` + 15s auto-revert) | Pending |
+| **E2** | Session & Process Orchestrator (`WTSQueryUserToken`, `CreateProcessAsUser`, watchdog) | **Done** |
+| **E3** | Display Topology Engine (CCD `SetDisplayConfig` + `SDC_VALIDATE` + 15s auto-revert) | **Next** |
 | **E4** | Input Routing Backend (Hyper-V USB / Raw Input managed router / optional EV-signed KMDF) | Pending |
 | **E5** | Student Lock, NTFS ACL Isolation & Safe-Mode / Emergency Restore | Pending |
 | **E6** | Windows 10/11 & Server Compatibility Matrix (7-day soak test) | Pending |

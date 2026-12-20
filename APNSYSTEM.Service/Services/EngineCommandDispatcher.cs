@@ -11,6 +11,7 @@ public sealed class EngineCommandDispatcher
 {
     private readonly EngineHost _engineHost;
     private readonly AuditLogger _auditLogger;
+    private readonly SessionProcessOrchestrator _orchestrator;
     private readonly bool _runningAsService;
     private readonly string _pipeSecurityMode;
     private readonly DateTimeOffset _startedAt = DateTimeOffset.Now;
@@ -20,11 +21,13 @@ public sealed class EngineCommandDispatcher
     public EngineCommandDispatcher(
         EngineHost engineHost,
         AuditLogger auditLogger,
+        SessionProcessOrchestrator orchestrator,
         bool runningAsService,
         string pipeSecurityMode)
     {
         _engineHost = engineHost;
         _auditLogger = auditLogger;
+        _orchestrator = orchestrator;
         _runningAsService = runningAsService;
         _pipeSecurityMode = pipeSecurityMode;
     }
@@ -49,6 +52,10 @@ public sealed class EngineCommandDispatcher
                 IpcCommands.RevokeConsent => HandleRevokeConsent(request.RequestId, callerIdentity),
                 IpcCommands.GetAuditTail => HandleGetAuditTail(request, callerIdentity),
                 IpcCommands.ApplyEngineConfig => HandleApplyEngineConfig(request.RequestId, callerIdentity),
+                IpcCommands.ListSessions => HandleListSessions(request.RequestId, callerIdentity),
+                IpcCommands.RegisterSeatAgent => HandleRegisterSeatAgent(request, callerIdentity),
+                IpcCommands.ListSeatAgents => HandleListSeatAgents(request.RequestId, callerIdentity),
+                IpcCommands.StopSeatAgent => HandleStopSeatAgent(request, callerIdentity),
                 _ => HandleUnknown(request, callerIdentity)
             };
         }
@@ -175,5 +182,60 @@ public sealed class EngineCommandDispatcher
     {
         _auditLogger.Write("WARN", "IPC_UNKNOWN_COMMAND", caller, $"cmd={request.Command}");
         return IpcResponse.Failure(request.RequestId, "UNKNOWN_COMMAND", $"Unknown command: {request.Command}");
+    }
+
+    private IpcResponse HandleListSessions(string requestId, string caller)
+    {
+        var sessions = _orchestrator.EnumerateSessions();
+        _auditLogger.Write("INFO", "IPC_LIST_SESSIONS", caller, $"count={sessions.Count}");
+        return IpcResponse.Success(requestId, sessions);
+    }
+
+    private IpcResponse HandleRegisterSeatAgent(IpcRequest request, string caller)
+    {
+        if (!_engineHost.ConsentService.IsConsentValid())
+        {
+            _auditLogger.Write("SECURITY", "AGENT_BLOCKED_NO_CONSENT", caller, "Blocked register_seat_agent: consent not granted.");
+            return IpcResponse.Failure(request.RequestId, "CONSENT_REQUIRED", "Explicit user consent must be granted before launching seat agents.");
+        }
+
+        if (request.Payload is null)
+        {
+            return IpcResponse.Failure(request.RequestId, "MISSING_PAYLOAD", "RegisterSeatAgentRequest payload is required.");
+        }
+
+        RegisterSeatAgentRequest? req = request.Payload.Value.Deserialize<RegisterSeatAgentRequest>(IpcProtocol.JsonOptions);
+        if (req is null)
+        {
+            return IpcResponse.Failure(request.RequestId, "INVALID_PAYLOAD", "Could not parse RegisterSeatAgentRequest.");
+        }
+
+        LaunchResultDto result = _orchestrator.RegisterAndStartSeatAgent(req, caller);
+        return result.Launched
+            ? IpcResponse.Success(request.RequestId, result)
+            : IpcResponse.Failure(request.RequestId, $"WIN32_{result.Win32Error}", result.Message);
+    }
+
+    private IpcResponse HandleListSeatAgents(string requestId, string caller)
+    {
+        var agents = _orchestrator.ListSeatAgents();
+        return IpcResponse.Success(requestId, agents);
+    }
+
+    private IpcResponse HandleStopSeatAgent(IpcRequest request, string caller)
+    {
+        if (request.Payload is null)
+        {
+            return IpcResponse.Failure(request.RequestId, "MISSING_PAYLOAD", "StopSeatAgentRequest payload is required.");
+        }
+
+        StopSeatAgentRequest? req = request.Payload.Value.Deserialize<StopSeatAgentRequest>(IpcProtocol.JsonOptions);
+        if (req is null || req.SeatNumber <= 0)
+        {
+            return IpcResponse.Failure(request.RequestId, "INVALID_PAYLOAD", "Valid seatNumber is required.");
+        }
+
+        bool stopped = _orchestrator.StopSeatAgent(req.SeatNumber, caller);
+        return IpcResponse.Success(requestId: request.RequestId, data: new { seatNumber = req.SeatNumber, stopped });
     }
 }
