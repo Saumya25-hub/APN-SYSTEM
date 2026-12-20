@@ -247,7 +247,7 @@ public sealed class SeatViewModel(SeatConfig model, Action onChanged) : Observab
         {
             if (!IsEnabled) return "Disabled";
             if (!HasMonitor && !HasKeyboard && !HasMouse) return "Empty";
-            if (!HasMonitor) return "Missing Monitor";
+            if (!HasMonitor) return "No Monitor Set";
             if (!HasKeyboard) return "Missing Keyboard";
             if (!HasMouse) return "Missing Mouse";
             if (!IsMonitorOnline || !IsKeyboardOnline || !IsMouseOnline) return "Device Offline";
@@ -402,6 +402,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     public RelayCommand ApplyCommand { get; }
     public RelayCommand ExportReportCommand { get; }
     public RelayCommand AddSeatCommand { get; }
+    public RelayCommand AutoAssignMonitorsCommand { get; }
     public RelayCommand RemoveSeatCommand { get; }
     public RelayCommand ClearSeatCommand { get; }
     public RelayCommand UnassignMonitorCommand { get; }
@@ -422,6 +423,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         ApplyCommand = new RelayCommand(_ => SaveConfig());
         ExportReportCommand = new RelayCommand(_ => ExportReport());
         AddSeatCommand = new RelayCommand(_ => AddSeat());
+        AutoAssignMonitorsCommand = new RelayCommand(_ => AutoAssignMonitors());
         RemoveSeatCommand = new RelayCommand(p => { if (p is SeatViewModel seat) RemoveSeat(seat); });
         ClearSeatCommand = new RelayCommand(p => { if (p is SeatViewModel seat) ClearSeat(seat); });
         UnassignMonitorCommand = new RelayCommand(p => { if (p is SeatViewModel seat) UnassignMonitor(seat); });
@@ -606,6 +608,36 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         RebuildSpareListsAndOnlineState();
         MarkDirty();
         StatusMessage = $"Added {vm.Name}.";
+    }
+
+    private void AutoAssignMonitors()
+    {
+        int assigned = 0;
+        var used = new HashSet<string>(
+            Seats.Where(s => !string.IsNullOrWhiteSpace(s.MonitorDeviceName)).Select(s => s.MonitorDeviceName!),
+            StringComparer.OrdinalIgnoreCase);
+
+        foreach (SeatViewModel seat in Seats.Where(s => s.IsEnabled && !s.HasMonitor).OrderBy(s => s.SeatNumber))
+        {
+            MonitorInfo? next = _allMonitors.FirstOrDefault(m => !used.Contains(m.DeviceName));
+            if (next is null) break;
+
+            seat.MonitorDeviceName = next.DeviceName;
+            seat.MonitorResolution = next.Resolution;
+            used.Add(next.DeviceName);
+            assigned++;
+        }
+
+        RebuildSpareListsAndOnlineState();
+        if (assigned > 0)
+        {
+            MarkDirty();
+            StatusMessage = $"Auto-assigned {assigned} monitor(s). Ready seats: {ReadySeatsCount}/{Seats.Count}.";
+        }
+        else
+        {
+            StatusMessage = "No unassigned monitors available or all enabled seats already have a monitor.";
+        }
     }
 
     private void RemoveSeat(SeatViewModel seat)

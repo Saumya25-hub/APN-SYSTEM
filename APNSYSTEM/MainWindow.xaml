@@ -256,7 +256,10 @@
                                     <TextBlock Text="CONFIGURED SEATS" Style="{StaticResource SectionLabel}"/>
                                     <TextBlock Text="Each seat binds 1 Monitor + 1 Keyboard + 1 Mouse + 1 Student profile." FontSize="11" Foreground="#64748B" Margin="0,2,0,0"/>
                                 </StackPanel>
-                                <Button Grid.Column="1" Content="+ Add Seat" Style="{StaticResource PrimaryButton}" Command="{Binding AddSeatCommand}"/>
+                                <StackPanel Grid.Column="1" Orientation="Horizontal">
+                                    <Button Content="Auto-Assign Monitors" Style="{StaticResource DarkButton}" Command="{Binding AutoAssignMonitorsCommand}" Margin="0,0,8,0"/>
+                                    <Button Content="+ Add Seat" Style="{StaticResource PrimaryButton}" Command="{Binding AddSeatCommand}"/>
+                                </StackPanel>
                             </Grid>
 
                             <ScrollViewer VerticalScrollBarVisibility="Auto">

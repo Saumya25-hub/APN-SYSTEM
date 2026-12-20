@@ -32,6 +32,7 @@ public sealed class DeviceService
 
     public IReadOnlyList<MonitorInfo> GetMonitors()
     {
+        var friendlyMap = GetCcdFriendlyNamesByGdi();
         var monitors = new List<MonitorInfo>();
 
         bool Callback(IntPtr hMonitor, IntPtr hdcMonitor, ref Rect lprcMonitor, IntPtr dwData)
@@ -49,8 +50,9 @@ public sealed class DeviceService
                 string deviceName = string.IsNullOrWhiteSpace(info.szDevice)
                     ? $"Monitor {monitors.Count + 1}"
                     : info.szDevice;
+                string friendly = friendlyMap.TryGetValue(deviceName, out string? name) ? name : string.Empty;
 
-                monitors.Add(new MonitorInfo(deviceName, width, height, isPrimary));
+                monitors.Add(new MonitorInfo(deviceName, width, height, isPrimary, friendly));
             }
 
             return true;
@@ -62,6 +64,70 @@ public sealed class DeviceService
             .OrderByDescending(m => m.IsPrimary)
             .ThenBy(m => m.DeviceName, StringComparer.OrdinalIgnoreCase)
             .ToList();
+    }
+
+    private static Dictionary<string, string> GetCcdFriendlyNamesByGdi()
+    {
+        var map = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        const uint qdcOnlyActivePaths = 0x00000002;
+        const uint qdcVirtualModeAware = 0x00000010;
+        const int getSourceName = 1;
+        const int getTargetName = 2;
+
+        uint flags = qdcOnlyActivePaths | qdcVirtualModeAware;
+        if (GetDisplayConfigBufferSizes(flags, out uint pathCount, out uint modeCount) != 0 || pathCount == 0)
+        {
+            return map;
+        }
+
+        var paths = new CcdPathInfo[pathCount];
+        var modes = new CcdModeInfo[modeCount];
+        if (QueryDisplayConfig(flags, ref pathCount, paths, ref modeCount, modes, IntPtr.Zero) != 0)
+        {
+            return map;
+        }
+
+        for (int i = 0; i < pathCount; i++)
+        {
+            var p = paths[i];
+            var src = new CcdSourceDeviceName
+            {
+                header = new CcdDeviceInfoHeader
+                {
+                    type = getSourceName,
+                    size = (uint)Marshal.SizeOf<CcdSourceDeviceName>(),
+                    adapterId = p.sourceInfo.adapterId,
+                    id = p.sourceInfo.id
+                }
+            };
+            var tgt = new CcdTargetDeviceName
+            {
+                header = new CcdDeviceInfoHeader
+                {
+                    type = getTargetName,
+                    size = (uint)Marshal.SizeOf<CcdTargetDeviceName>(),
+                    adapterId = p.targetInfo.adapterId,
+                    id = p.targetInfo.id
+                }
+            };
+
+            if (DisplayConfigGetDeviceInfo(ref src) == 0 &&
+                DisplayConfigGetDeviceInfo(ref tgt) == 0 &&
+                !string.IsNullOrWhiteSpace(src.viewGdiDeviceName))
+            {
+                string tech = p.targetInfo.outputTechnology switch
+                {
+                    4 => "DVI",
+                    5 => "HDMI",
+                    10 => "DP",
+                    _ => ""
+                };
+                string model = string.IsNullOrWhiteSpace(tgt.monitorFriendlyDeviceName) ? "Monitor" : tgt.monitorFriendlyDeviceName;
+                map[src.viewGdiDeviceName] = string.IsNullOrEmpty(tech) ? model : $"{model} [{tech}]";
+            }
+        }
+
+        return map;
     }
 
     public IReadOnlyList<MonitorBounds> GetMonitorBounds()
@@ -235,5 +301,80 @@ public sealed class DeviceService
     {
         public IntPtr hDevice;
         public uint dwType;
+    }
+
+    [DllImport("user32.dll")]
+    private static extern int GetDisplayConfigBufferSizes(uint flags, out uint numPathArrayElements, out uint numModeInfoArrayElements);
+
+    [DllImport("user32.dll")]
+    private static extern int QueryDisplayConfig(uint flags, ref uint numPathArrayElements, [Out] CcdPathInfo[] pathArray, ref uint numModeInfoArrayElements, [Out] CcdModeInfo[] modeInfoArray, IntPtr currentTopologyId);
+
+    [DllImport("user32.dll")]
+    private static extern int DisplayConfigGetDeviceInfo(ref CcdTargetDeviceName requestPacket);
+
+    [DllImport("user32.dll")]
+    private static extern int DisplayConfigGetDeviceInfo(ref CcdSourceDeviceName requestPacket);
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct CcdLuid { public uint LowPart; public int HighPart; }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct CcdRational { public uint Numerator; public uint Denominator; }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct CcdPathSourceInfo { public CcdLuid adapterId; public uint id; public uint modeInfoIdx; public uint statusFlags; }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct CcdPathTargetInfo
+    {
+        public CcdLuid adapterId;
+        public uint id;
+        public uint modeInfoIdx;
+        public uint outputTechnology;
+        public uint rotation;
+        public uint scaling;
+        public CcdRational refreshRate;
+        public uint scanLineOrdering;
+        public int targetAvailable;
+        public uint statusFlags;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct CcdPathInfo { public CcdPathSourceInfo sourceInfo; public CcdPathTargetInfo targetInfo; public uint flags; }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct CcdModeInfo
+    {
+        public uint infoType;
+        public uint id;
+        public CcdLuid adapterId;
+        [MarshalAs(UnmanagedType.ByValArray, SizeConst = 48)]
+        public byte[] unionBytes;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct CcdDeviceInfoHeader { public int type; public uint size; public CcdLuid adapterId; public uint id; }
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    private struct CcdTargetDeviceName
+    {
+        public CcdDeviceInfoHeader header;
+        public uint flags;
+        public uint outputTechnology;
+        public ushort edidManufactureId;
+        public ushort edidProductCodeId;
+        public uint connectorInstance;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 64)]
+        public string monitorFriendlyDeviceName;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 128)]
+        public string monitorDevicePath;
+    }
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    private struct CcdSourceDeviceName
+    {
+        public CcdDeviceInfoHeader header;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)]
+        public string viewGdiDeviceName;
     }
 }

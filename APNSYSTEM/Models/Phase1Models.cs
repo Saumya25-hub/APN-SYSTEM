@@ -11,10 +11,13 @@ public sealed record MonitorInfo(
     string DeviceName,
     int Width,
     int Height,
-    bool IsPrimary)
+    bool IsPrimary,
+    string FriendlyName = "")
 {
     public string Resolution => $"{Width} x {Height}";
-    public string DisplayLabel => IsPrimary ? $"{DeviceName} (Primary)" : DeviceName;
+    public string DisplayLabel => string.IsNullOrWhiteSpace(FriendlyName)
+        ? (IsPrimary ? $"{DeviceName} (Primary)" : DeviceName)
+        : (IsPrimary ? $"{FriendlyName} — {DeviceName} (Primary)" : $"{FriendlyName} — {DeviceName}");
 }
 
 public sealed record RawInputDeviceItem(
