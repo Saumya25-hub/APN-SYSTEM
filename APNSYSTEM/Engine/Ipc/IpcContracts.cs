@@ -98,6 +98,13 @@ public static class IpcCommands
     public const string RegisterSeatAgent = "register_seat_agent";
     public const string ListSeatAgents = "list_seat_agents";
     public const string StopSeatAgent = "stop_seat_agent";
+
+    // Phase E3 — Display Topology Engine (CCD)
+    public const string GetDisplayTopology = "get_display_topology";
+    public const string ValidateDisplayTopology = "validate_display_topology";
+    public const string ApplyDisplayTopology = "apply_display_topology";
+    public const string ConfirmDisplayChange = "confirm_display_change";
+    public const string RevertDisplayChange = "revert_display_change";
 }
 
 public sealed record IpcRequest(
@@ -183,6 +190,44 @@ public sealed record SeatAgentStatusDto(
 public sealed record LaunchResultDto(
     bool Launched,
     int? ProcessId,
+    int Win32Error,
+    string Message);
+
+public sealed record DisplayTargetDto(
+    string PersistentKey,
+    string FriendlyName,
+    string SourceGdiName,
+    string OutputTechnology,
+    uint SourceId,
+    uint TargetId,
+    uint ConnectorInstance,
+    ushort EdidManufactureId,
+    ushort EdidProductCodeId,
+    string MonitorDevicePath,
+    double RefreshRateHz);
+
+public sealed record DisplayTopologyResponse(
+    DateTimeOffset CapturedAt,
+    int ActivePathCount,
+    bool HasPendingRevert,
+    DateTimeOffset? RevertDeadline,
+    IReadOnlyList<DisplayTargetDto> Targets);
+
+public sealed record DisplayTopologyActionRequest(
+    string Mode = "current",
+    int AutoRevertSeconds = 15);
+
+public sealed record DisplayValidationResponse(
+    bool Valid,
+    int Win32Error,
+    string Mode,
+    string Message);
+
+public sealed record DisplayApplyResponse(
+    bool Applied,
+    bool PendingConfirmation,
+    int AutoRevertSeconds,
+    DateTimeOffset? RevertDeadline,
     int Win32Error,
     string Message);
 

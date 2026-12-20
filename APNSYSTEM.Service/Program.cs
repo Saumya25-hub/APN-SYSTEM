@@ -24,10 +24,14 @@ if (!consoleMode)
 builder.Services.AddSingleton(engineHost);
 builder.Services.AddSingleton(auditLogger);
 builder.Services.AddSingleton<SessionProcessOrchestrator>();
+builder.Services.AddSingleton(sp => new DisplayTopologyEngine(
+    sp.GetRequiredService<AuditLogger>(),
+    sp.GetRequiredService<EngineHost>().ConsentService.StorageDirectory));
 builder.Services.AddSingleton(sp => new EngineCommandDispatcher(
     sp.GetRequiredService<EngineHost>(),
     sp.GetRequiredService<AuditLogger>(),
     sp.GetRequiredService<SessionProcessOrchestrator>(),
+    sp.GetRequiredService<DisplayTopologyEngine>(),
     runningAsService,
     pipeSecurityMode));
 builder.Services.AddHostedService<SessionWatchdogService>();

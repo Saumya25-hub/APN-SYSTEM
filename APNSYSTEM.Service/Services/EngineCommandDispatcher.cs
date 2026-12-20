@@ -12,6 +12,7 @@ public sealed class EngineCommandDispatcher
     private readonly EngineHost _engineHost;
     private readonly AuditLogger _auditLogger;
     private readonly SessionProcessOrchestrator _orchestrator;
+    private readonly DisplayTopologyEngine _displayEngine;
     private readonly bool _runningAsService;
     private readonly string _pipeSecurityMode;
     private readonly DateTimeOffset _startedAt = DateTimeOffset.Now;
@@ -22,12 +23,14 @@ public sealed class EngineCommandDispatcher
         EngineHost engineHost,
         AuditLogger auditLogger,
         SessionProcessOrchestrator orchestrator,
+        DisplayTopologyEngine displayEngine,
         bool runningAsService,
         string pipeSecurityMode)
     {
         _engineHost = engineHost;
         _auditLogger = auditLogger;
         _orchestrator = orchestrator;
+        _displayEngine = displayEngine;
         _runningAsService = runningAsService;
         _pipeSecurityMode = pipeSecurityMode;
     }
@@ -56,6 +59,11 @@ public sealed class EngineCommandDispatcher
                 IpcCommands.RegisterSeatAgent => HandleRegisterSeatAgent(request, callerIdentity),
                 IpcCommands.ListSeatAgents => HandleListSeatAgents(request.RequestId, callerIdentity),
                 IpcCommands.StopSeatAgent => HandleStopSeatAgent(request, callerIdentity),
+                IpcCommands.GetDisplayTopology => HandleGetDisplayTopology(request.RequestId, callerIdentity),
+                IpcCommands.ValidateDisplayTopology => HandleValidateDisplayTopology(request, callerIdentity),
+                IpcCommands.ApplyDisplayTopology => HandleApplyDisplayTopology(request, callerIdentity),
+                IpcCommands.ConfirmDisplayChange => HandleConfirmDisplayChange(request.RequestId, callerIdentity),
+                IpcCommands.RevertDisplayChange => HandleRevertDisplayChange(request.RequestId, callerIdentity),
                 _ => HandleUnknown(request, callerIdentity)
             };
         }
@@ -237,5 +245,67 @@ public sealed class EngineCommandDispatcher
 
         bool stopped = _orchestrator.StopSeatAgent(req.SeatNumber, caller);
         return IpcResponse.Success(requestId: request.RequestId, data: new { seatNumber = req.SeatNumber, stopped });
+    }
+
+    private IpcResponse HandleGetDisplayTopology(string requestId, string caller)
+    {
+        DisplayTopologyResponse topology = _displayEngine.GetLiveTopology();
+        _auditLogger.Write("INFO", "IPC_GET_DISPLAY_TOPOLOGY", caller, $"paths={topology.ActivePathCount}");
+        return IpcResponse.Success(requestId, topology);
+    }
+
+    private IpcResponse HandleValidateDisplayTopology(IpcRequest request, string caller)
+    {
+        string mode = "current";
+        if (request.Payload is JsonElement elem)
+        {
+            DisplayTopologyActionRequest? req = elem.Deserialize<DisplayTopologyActionRequest>(IpcProtocol.JsonOptions);
+            if (!string.IsNullOrWhiteSpace(req?.Mode)) mode = req.Mode;
+        }
+
+        DisplayValidationResponse res = _displayEngine.ValidateMode(mode, caller);
+        return IpcResponse.Success(request.RequestId, res);
+    }
+
+    private IpcResponse HandleApplyDisplayTopology(IpcRequest request, string caller)
+    {
+        if (!_engineHost.ConsentService.IsConsentValid())
+        {
+            _auditLogger.Write("SECURITY", "DISPLAY_BLOCKED_NO_CONSENT", caller, "Blocked apply_display_topology: consent not granted.");
+            return IpcResponse.Failure(request.RequestId, "CONSENT_REQUIRED", "Explicit user consent must be granted before modifying display topology.");
+        }
+
+        string mode = "current";
+        int revertSec = 15;
+        if (request.Payload is JsonElement elem)
+        {
+            DisplayTopologyActionRequest? req = elem.Deserialize<DisplayTopologyActionRequest>(IpcProtocol.JsonOptions);
+            if (req is not null)
+            {
+                if (!string.IsNullOrWhiteSpace(req.Mode)) mode = req.Mode;
+                revertSec = req.AutoRevertSeconds;
+            }
+        }
+
+        DisplayApplyResponse res = _displayEngine.ApplyWithAutoRevert(mode, revertSec, caller);
+        return res.Applied
+            ? IpcResponse.Success(request.RequestId, res)
+            : IpcResponse.Failure(request.RequestId, $"CCD_{res.Win32Error}", res.Message);
+    }
+
+    private IpcResponse HandleConfirmDisplayChange(string requestId, string caller)
+    {
+        var (confirmed, message) = _displayEngine.ConfirmPendingChange(caller);
+        return confirmed
+            ? IpcResponse.Success(requestId, new { confirmed, message })
+            : IpcResponse.Failure(requestId, "NO_PENDING_CHANGE", message);
+    }
+
+    private IpcResponse HandleRevertDisplayChange(string requestId, string caller)
+    {
+        var (reverted, err, message) = _displayEngine.RevertNow(caller, "MANUAL");
+        return reverted
+            ? IpcResponse.Success(requestId, new { reverted, message })
+            : IpcResponse.Failure(requestId, err == 0 ? "NO_SNAPSHOT" : $"CCD_{err}", message);
     }
 }
