@@ -483,6 +483,8 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     public RelayCommand OpenConfigFolderCommand { get; }
     public RelayCommand LaunchAllSeatsCommand { get; }
     public RelayCommand StopAllSeatsCommand { get; }
+    public RelayCommand LaunchSingleSeatCommand { get; }
+    public RelayCommand StopSingleSeatCommand { get; }
     public RelayCommand BrowseSeatVmxCommand { get; }
 
     public MainViewModel()
@@ -507,6 +509,8 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         OpenConfigFolderCommand = new RelayCommand(_ => OpenConfigFolder());
         LaunchAllSeatsCommand = new RelayCommand(_ => _ = LaunchAllSeatsAsync());
         StopAllSeatsCommand = new RelayCommand(_ => _ = StopAllSeatsAsync());
+        LaunchSingleSeatCommand = new RelayCommand(p => { if (p is SeatViewModel seat) _ = LaunchSingleSeatAsync(seat); });
+        StopSingleSeatCommand = new RelayCommand(p => { if (p is SeatViewModel seat) _ = StopSingleSeatAsync(seat); });
         BrowseSeatVmxCommand = new RelayCommand(p => { if (p is SeatViewModel seat) BrowseSeatVmx(seat); });
 
         LoadCollectionsFromConfig();
@@ -966,8 +970,11 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         // Share in-memory VM password (never saved to disk)
         _vmwareLab.Service.SetSessionPassword(EnginePanel.CurrentVmPassword);
 
-        StatusMessage = $"Launching {vmSeats.Count} VMware seat(s) onto their assigned monitors...";
-        IReadOnlyList<SeatOrchestrationReport> reports = await _vmwareLab.StartAllVmSeatsAsync(vmSeats.Select(s => s.Model).ToList());
+        StatusMessage = $"Launching {vmSeats.Count} VMware seat(s) sequentially (1 by 1, 6s cooldown)...";
+        IReadOnlyList<SeatOrchestrationReport> reports = await _vmwareLab.StartAllVmSeatsAsync(
+            vmSeats.Select(s => s.Model).ToList(),
+            onProgress: msg => Application.Current.Dispatcher.Invoke(() => StatusMessage = msg),
+            delayBetweenSeatsSeconds: 6);
 
         int okCount = 0;
         var summaryLines = new List<string>();
@@ -979,7 +986,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
             summaryLines.Add($"• {rep.SeatName}: {(rep.Ok ? "READY" : "WARN")} — {rep.Message}");
         }
 
-        StatusMessage = $"Launch complete: {okCount}/{reports.Count} VMware seat(s) running on assigned monitors.";
+        StatusMessage = $"Sequential launch done: {okCount}/{reports.Count} VMware seat(s) opened in separate windows on assigned monitors.";
         if (okCount < reports.Count)
         {
             MessageBox.Show(
@@ -988,6 +995,33 @@ public sealed class MainViewModel : ObservableObject, IDisposable
                 MessageBoxButton.OK,
                 MessageBoxImage.Information);
         }
+    }
+
+    private async Task LaunchSingleSeatAsync(SeatViewModel seat)
+    {
+        if (!seat.IsVmSeat || string.IsNullOrWhiteSpace(seat.VmwareVmxPath))
+        {
+            StatusMessage = $"{seat.Name} is not assigned a VMware .vmx file.";
+            return;
+        }
+
+        SaveConfig();
+        _vmwareLab.Service.SetSessionPassword(EnginePanel.CurrentVmPassword);
+        SeatOrchestrationReport rep = await _vmwareLab.StartSingleVmSeatAsync(
+            seat.Model,
+            onProgress: msg => Application.Current.Dispatcher.Invoke(() => StatusMessage = msg));
+        seat.IsRunningLive = rep.Ok;
+        StatusMessage = $"{seat.Name}: {rep.Message}";
+    }
+
+    private async Task StopSingleSeatAsync(SeatViewModel seat)
+    {
+        if (string.IsNullOrWhiteSpace(seat.VmwareVmxPath)) return;
+        _vmwareLab.Service.SetSessionPassword(EnginePanel.CurrentVmPassword);
+        StatusMessage = $"Stopping {seat.Name} gracefully...";
+        SeatOrchestrationReport rep = await _vmwareLab.StopSingleVmSeatAsync(seat.Model, soft: true);
+        if (rep.Ok) seat.IsRunningLive = false;
+        StatusMessage = $"{seat.Name}: {rep.Message}";
     }
 
     private async Task StopAllSeatsAsync()

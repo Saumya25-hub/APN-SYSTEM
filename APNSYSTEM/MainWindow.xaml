@@ -497,9 +497,23 @@
                                                             </Grid>
                                                         </Border>
 
-                                                        <Button Content="Clear Devices" Style="{StaticResource DarkButton}" Padding="8,5" FontSize="11"
-                                                                Command="{Binding DataContext.ClearSeatCommand, RelativeSource={RelativeSource AncestorType=Window}}"
-                                                                CommandParameter="{Binding}"/>
+                                                        <Grid>
+                                                            <Grid.ColumnDefinitions>
+                                                                <ColumnDefinition Width="*"/>
+                                                                <ColumnDefinition Width="Auto"/>
+                                                            </Grid.ColumnDefinitions>
+                                                            <StackPanel Orientation="Horizontal" Visibility="{Binding IsVmSeat, Converter={StaticResource BoolToVis}}">
+                                                                <Button Content="▶ Start Seat" Style="{StaticResource SuccessButton}" Padding="10,4" FontSize="11" Margin="0,0,6,0"
+                                                                        Command="{Binding DataContext.LaunchSingleSeatCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                                                        CommandParameter="{Binding}"/>
+                                                                <Button Content="■ Stop" Style="{StaticResource GhostDangerButton}" Padding="10,4" FontSize="11" Margin="0,0,6,0"
+                                                                        Command="{Binding DataContext.StopSingleSeatCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                                                        CommandParameter="{Binding}"/>
+                                                            </StackPanel>
+                                                            <Button Grid.Column="1" Content="Clear Devices" Style="{StaticResource DarkButton}" Padding="9,4" FontSize="11"
+                                                                    Command="{Binding DataContext.ClearSeatCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                                                    CommandParameter="{Binding}"/>
+                                                        </Grid>
                                                     </StackPanel>
                                                 </Border>
                                             </DataTemplate>

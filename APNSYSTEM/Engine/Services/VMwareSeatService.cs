@@ -68,11 +68,27 @@ public sealed partial class VMwareSeatService
         @"C:\Program Files\VMware\VMware Workstation\vmware.exe"
     ];
 
+    private static readonly string[] VmplayerCandidates =
+    [
+        @"C:\Program Files (x86)\VMware\VMware Workstation\vmplayer.exe",
+        @"C:\Program Files\VMware\VMware Workstation\vmplayer.exe"
+    ];
+
+    private static readonly string[] VmcliCandidates =
+    [
+        @"C:\Program Files (x86)\VMware\VMware Workstation\vmcli.exe",
+        @"C:\Program Files\VMware\VMware Workstation\vmcli.exe"
+    ];
+
     private readonly VMwareWindowPlacer _windowPlacer = new();
 
     public string? FindVmrunPath() => FindBinary("vmrun.exe", VmrunCandidates);
 
     public string? FindVmwareExePath() => FindBinary("vmware.exe", VmwareCandidates);
+
+    public string? FindVmplayerExePath() => FindBinary("vmplayer.exe", VmplayerCandidates);
+
+    public string? FindVmcliExePath() => FindBinary("vmcli.exe", VmcliCandidates);
 
     public VMwareStatus GetStatus() => GetStatusAsync().GetAwaiter().GetResult();
 
@@ -427,6 +443,43 @@ public sealed partial class VMwareSeatService
         }
 
         string displayName = InspectVmx(vmxPath)?.DisplayName ?? Path.GetFileNameWithoutExtension(vmxPath);
+
+        // Prefer dedicated vmplayer.exe process per VM so two VMs with the same displayName
+        // NEVER collapse into tabs inside a single vmware.exe window!
+        string? vmplayer = FindVmplayerExePath();
+        if (vmplayer is not null && startIfStopped)
+        {
+            try
+            {
+                var psi = new ProcessStartInfo
+                {
+                    FileName = vmplayer,
+                    Arguments = $"\"{vmxPath}\"",
+                    UseShellExecute = true
+                };
+
+                using Process? proc = Process.Start(psi);
+                if (proc is not null)
+                {
+                    bool placedByPid = await Task.Run(
+                        () => _windowPlacer.PlaceProcessWindowOnMonitor(proc.Id, targetMonitor, timeoutMs: 18000),
+                        ct).ConfigureAwait(false);
+
+                    if (placedByPid)
+                    {
+                        return new VMwareActionResult(
+                            true,
+                            0,
+                            $"Launched dedicated window (PID {proc.Id}) for '{displayName}' on {targetMonitor.DeviceName} ({targetMonitor.Width}x{targetMonitor.Height}).",
+                            string.Empty);
+                    }
+                }
+            }
+            catch
+            {
+                // Fall back to vmrun + title-based placement below
+            }
+        }
 
         if (startIfStopped)
         {

@@ -17,6 +17,64 @@ public sealed class VMwareWindowPlacer
     private const uint SwpShowWindow = 0x0040;
     private const uint SwpNoZOrder = 0x0004;
 
+    public bool PlaceProcessWindowOnMonitor(int processId, MonitorBounds targetMonitor, int timeoutMs = 15000)
+    {
+        var deadline = Environment.TickCount64 + timeoutMs;
+        while (Environment.TickCount64 < deadline)
+        {
+            IntPtr hwnd = FindWindowByPid(processId);
+            if (hwnd != IntPtr.Zero)
+            {
+                ShowWindow(hwnd, SwRestore);
+                SetWindowPos(
+                    hwnd,
+                    IntPtr.Zero,
+                    targetMonitor.Left,
+                    targetMonitor.Top,
+                    targetMonitor.Width,
+                    targetMonitor.Height,
+                    SwpShowWindow | SwpNoZOrder);
+                ShowWindow(hwnd, SwMaximize);
+                SetForegroundWindow(hwnd);
+                return true;
+            }
+
+            Thread.Sleep(250);
+        }
+
+        return false;
+    }
+
+    private static IntPtr FindWindowByPid(int targetPid)
+    {
+        IntPtr match = IntPtr.Zero;
+
+        EnumWindows((hwnd, _) =>
+        {
+            if (!IsWindowVisible(hwnd))
+            {
+                return true;
+            }
+
+            int len = GetWindowTextLengthW(hwnd);
+            if (len <= 0)
+            {
+                return true;
+            }
+
+            GetWindowThreadProcessId(hwnd, out uint pid);
+            if ((int)pid != targetPid)
+            {
+                return true;
+            }
+
+            match = hwnd;
+            return false;
+        }, IntPtr.Zero);
+
+        return match;
+    }
+
     public bool PlaceVmWindowOnMonitor(string vmxDisplayName, MonitorBounds targetMonitor, int timeoutMs = 10000)
     {
         var deadline = Environment.TickCount64 + timeoutMs;

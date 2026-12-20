@@ -63,30 +63,79 @@ public sealed class VMwareLabOrchestrator
         return reports;
     }
 
-    public async Task<IReadOnlyList<SeatOrchestrationReport>> StartAllVmSeatsAsync(
-        IReadOnlyList<SeatConfig> seats,
+    public async Task<SeatOrchestrationReport> StartSingleVmSeatAsync(
+        SeatConfig seat,
+        Action<string>? onProgress = null,
         CancellationToken ct = default)
     {
-        IReadOnlyList<MonitorBounds> monitors = _devices.GetMonitorBounds();
-        var reports = new List<SeatOrchestrationReport>();
-
-        foreach (SeatConfig seat in seats.Where(s => s.IsEnabled && !string.IsNullOrWhiteSpace(s.VmwareVmxPath)).OrderBy(s => s.SeatNumber))
+        if (string.IsNullOrWhiteSpace(seat.VmwareVmxPath))
         {
-            MonitorBounds? targetMon = null;
-            if (!string.IsNullOrWhiteSpace(seat.MonitorDeviceName))
-            {
-                targetMon = monitors.FirstOrDefault(m => string.Equals(m.DeviceName, seat.MonitorDeviceName, StringComparison.OrdinalIgnoreCase));
-            }
+            return new SeatOrchestrationReport(seat.SeatNumber, seat.Name, false, "NO_VMX", "No .vmx file assigned to this seat.");
+        }
 
-            if (targetMon is not null)
+        IReadOnlyList<MonitorBounds> monitors = _devices.GetMonitorBounds();
+        MonitorBounds? targetMon = null;
+        if (!string.IsNullOrWhiteSpace(seat.MonitorDeviceName))
+        {
+            targetMon = monitors.FirstOrDefault(m => string.Equals(m.DeviceName, seat.MonitorDeviceName, StringComparison.OrdinalIgnoreCase));
+        }
+
+        onProgress?.Invoke($"Starting {seat.Name} ({System.IO.Path.GetFileName(seat.VmwareVmxPath)})...");
+
+        if (targetMon is not null)
+        {
+            VMwareActionResult res = await _vmware.LaunchOnMonitorAsync(seat.VmwareVmxPath, targetMon, startIfStopped: true, ct).ConfigureAwait(false);
+            return new SeatOrchestrationReport(seat.SeatNumber, seat.Name, res.Ok, "START_AND_PLACE", res.Ok ? res.Output : res.Error);
+        }
+        else
+        {
+            VMwareActionResult res = await _vmware.StartVmAsync(seat.VmwareVmxPath, showGui: true, ct).ConfigureAwait(false);
+            return new SeatOrchestrationReport(seat.SeatNumber, seat.Name, res.Ok, "START_GUI", res.Ok ? "VM started (no monitor assigned)." : res.Error);
+        }
+    }
+
+    public async Task<SeatOrchestrationReport> StopSingleVmSeatAsync(
+        SeatConfig seat,
+        bool soft = true,
+        CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(seat.VmwareVmxPath))
+        {
+            return new SeatOrchestrationReport(seat.SeatNumber, seat.Name, false, "NO_VMX", "No .vmx file assigned.");
+        }
+
+        VMwareActionResult res = await _vmware.StopVmAsync(seat.VmwareVmxPath, soft, ct).ConfigureAwait(false);
+        return new SeatOrchestrationReport(seat.SeatNumber, seat.Name, res.Ok, "STOP_VM", res.Ok ? "Stopped cleanly." : res.Error);
+    }
+
+    public async Task<IReadOnlyList<SeatOrchestrationReport>> StartAllVmSeatsAsync(
+        IReadOnlyList<SeatConfig> seats,
+        Action<string>? onProgress = null,
+        int delayBetweenSeatsSeconds = 6,
+        CancellationToken ct = default)
+    {
+        var vmSeats = seats
+            .Where(s => s.IsEnabled && !string.IsNullOrWhiteSpace(s.VmwareVmxPath))
+            .OrderBy(s => s.SeatNumber)
+            .ToList();
+
+        var reports = new List<SeatOrchestrationReport>();
+        for (int i = 0; i < vmSeats.Count; i++)
+        {
+            SeatConfig seat = vmSeats[i];
+            onProgress?.Invoke($"[{i + 1}/{vmSeats.Count}] Launching {seat.Name} on {seat.MonitorDeviceName ?? "auto monitor"}...");
+
+            SeatOrchestrationReport rep = await StartSingleVmSeatAsync(seat, onProgress, ct).ConfigureAwait(false);
+            reports.Add(rep);
+
+            // Wait cleanly between seats so disk I/O, window creation, and USB init never collide!
+            if (i < vmSeats.Count - 1 && delayBetweenSeatsSeconds > 0)
             {
-                VMwareActionResult res = await _vmware.LaunchOnMonitorAsync(seat.VmwareVmxPath!, targetMon, startIfStopped: true, ct).ConfigureAwait(false);
-                reports.Add(new SeatOrchestrationReport(seat.SeatNumber, seat.Name, res.Ok, "START_AND_PLACE", res.Ok ? res.Output : res.Error));
-            }
-            else
-            {
-                VMwareActionResult res = await _vmware.StartVmAsync(seat.VmwareVmxPath!, showGui: true, ct).ConfigureAwait(false);
-                reports.Add(new SeatOrchestrationReport(seat.SeatNumber, seat.Name, res.Ok, "START_GUI", res.Ok ? "VM started (no monitor assigned)." : res.Error));
+                for (int sec = delayBetweenSeatsSeconds; sec > 0; sec--)
+                {
+                    onProgress?.Invoke($"[{i + 1}/{vmSeats.Count}] {seat.Name} ready — waiting {sec}s before starting next seat...");
+                    await Task.Delay(1000, ct).ConfigureAwait(false);
+                }
             }
         }
 
