@@ -472,24 +472,56 @@
 
                             <Border Style="{StaticResource PanelBorder}" Padding="14" Margin="0,0,0,12">
                                 <StackPanel>
-                                    <TextBlock Text="VMWARE WORKSTATION — 2-SEAT ORCHESTRATOR" Style="{StaticResource SectionLabel}" Margin="0,0,0,6"/>
-                                    <TextBlock Text="{Binding VMwareStatus}" FontSize="12" FontWeight="SemiBold" Foreground="#60A5FA" Margin="0,0,0,8" TextWrapping="Wrap"/>
+                                    <TextBlock Text="VMWARE WORKSTATION PRO SEAT ENGINE (V0–V5)" Style="{StaticResource SectionLabel}" Margin="0,0,0,6"/>
+                                    <TextBlock Text="{Binding VMwareStatus}" FontSize="12" FontWeight="SemiBold" Foreground="#60A5FA" Margin="0,0,0,6" TextWrapping="Wrap"/>
 
-                                    <Grid Margin="0,0,0,8">
+                                    <Grid Margin="0,0,0,6">
                                         <Grid.ColumnDefinitions>
                                             <ColumnDefinition Width="*"/>
                                             <ColumnDefinition Width="Auto"/>
                                         </Grid.ColumnDefinitions>
-                                        <TextBox Text="{Binding Seat2VmxPath, UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource DarkTextBox}" Margin="0,0,8,0"/>
+                                        <ComboBox IsEditable="True"
+                                                  ItemsSource="{Binding DiscoveredVmxFiles}"
+                                                  Text="{Binding Seat2VmxPath, UpdateSourceTrigger=PropertyChanged}"
+                                                  FontSize="11.5"
+                                                  Margin="0,0,8,0"/>
                                         <Button Grid.Column="1" Content="Browse .vmx" Style="{StaticResource DarkButton}" Command="{Binding BrowseVmxCommand}"/>
                                     </Grid>
 
-                                    <WrapPanel>
-                                        <Button Content="Check VMware" Style="{StaticResource DarkButton}" Command="{Binding CheckVMwareCommand}" Margin="0,0,8,4"/>
-                                        <Button Content="Start Seat VM" Style="{StaticResource SuccessButton}" Command="{Binding StartVMwareSeatCommand}" Margin="0,0,8,4"/>
-                                        <Button Content="Fullscreen (-X)" Style="{StaticResource PrimaryButton}" Command="{Binding FullscreenVMwareSeatCommand}" Margin="0,0,8,4"/>
-                                        <Button Content="Stop VM" Style="{StaticResource GhostDangerButton}" Padding="12,6" Command="{Binding StopVMwareSeatCommand}" Margin="0,0,0,4"/>
+                                    <Border Background="#0F172A" BorderBrush="#334155" BorderThickness="1" CornerRadius="5" Padding="8,6" Margin="0,0,0,8">
+                                        <TextBlock Text="{Binding VmxInspectionSummary}" FontSize="11" Foreground="#CBD5E1" TextWrapping="Wrap"/>
+                                    </Border>
+
+                                    <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
+                                        <CheckBox Content="Auto Fullscreen" IsChecked="{Binding VmAutoFullScreen}" Foreground="#E2E8F0" FontSize="11.5" Margin="0,0,14,0"/>
+                                        <CheckBox Content="Harden (Block Drag-Drop / Clipboard)" IsChecked="{Binding HardenVmForStudent}" Foreground="#E2E8F0" FontSize="11.5"/>
+                                    </StackPanel>
+
+                                    <WrapPanel Margin="0,0,0,8">
+                                        <Button Content="Scan VMX" Style="{StaticResource DarkButton}" Command="{Binding CheckVMwareCommand}" Margin="0,0,6,4"/>
+                                        <Button Content="Bind Seat 2 USB + Harden" Style="{StaticResource PrimaryButton}" Command="{Binding ApplyUsbToVmxCommand}" Margin="0,0,6,4"/>
+                                        <Button Content="Start VM" Style="{StaticResource SuccessButton}" Command="{Binding StartVMwareSeatCommand}" Margin="0,0,6,4"/>
+                                        <Button Content="Snap to Monitor 2" Style="{StaticResource PrimaryButton}" Command="{Binding LaunchOnMonitorCommand}" Margin="0,0,6,4"/>
+                                        <Button Content="Fullscreen (-X)" Style="{StaticResource DarkButton}" Command="{Binding FullscreenVMwareSeatCommand}" Margin="0,0,6,4"/>
+                                        <Button Content="Reset VM" Style="{StaticResource DarkButton}" Command="{Binding ResetVMwareSeatCommand}" Margin="0,0,6,4"/>
+                                        <Button Content="Stop VM" Style="{StaticResource GhostDangerButton}" Padding="10,5" Command="{Binding StopVMwareSeatCommand}" Margin="0,0,0,4"/>
                                     </WrapPanel>
+
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="Auto"/>
+                                            <ColumnDefinition Width="140"/>
+                                            <ColumnDefinition Width="*"/>
+                                        </Grid.ColumnDefinitions>
+                                        <TextBlock Text="Snapshot:" FontSize="11.5" Foreground="#94A3B8" VerticalAlignment="Center" Margin="0,0,6,0"/>
+                                        <TextBox Grid.Column="1" Text="{Binding SnapshotName, UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource DarkTextBox}" Padding="6,4" Margin="0,0,8,0"/>
+                                        <WrapPanel Grid.Column="2">
+                                            <Button Content="Save Baseline" Style="{StaticResource DarkButton}" Padding="9,4" FontSize="11" Command="{Binding SaveSnapshotCommand}" Margin="0,0,5,3"/>
+                                            <Button Content="Reset Baseline" Style="{StaticResource DarkButton}" Padding="9,4" FontSize="11" Command="{Binding RevertSnapshotCommand}" Margin="0,0,5,3"/>
+                                            <Button Content="List" Style="{StaticResource DarkButton}" Padding="9,4" FontSize="11" Command="{Binding ListSnapshotsCommand}" Margin="0,0,5,3"/>
+                                            <Button Content="Linked Clone" Style="{StaticResource SuccessButton}" Padding="9,4" FontSize="11" Command="{Binding CreateLinkedCloneCommand}" Margin="0,0,0,3"/>
+                                        </WrapPanel>
+                                    </Grid>
                                 </StackPanel>
                             </Border>
 

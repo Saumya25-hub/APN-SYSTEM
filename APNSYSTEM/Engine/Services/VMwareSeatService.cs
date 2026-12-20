@@ -1,5 +1,10 @@
 using System.Diagnostics;
 using System.IO;
+using System.Text.RegularExpressions;
+using APNSYSTEM.Engine.VMware;
+using APNSYSTEM.Models;
+using APNSYSTEM.Services;
+using Microsoft.Win32;
 
 namespace APNSYSTEM.Engine.Services;
 
@@ -9,6 +14,7 @@ public sealed record VMwareStatus(
     string? VmwareExePath,
     int RunningVmCount,
     IReadOnlyList<string> RunningVmxPaths,
+    IReadOnlyList<string> DiscoveredVmxPaths,
     string Message);
 
 public sealed record VMwareActionResult(
@@ -17,12 +23,37 @@ public sealed record VMwareActionResult(
     string Output,
     string Error);
 
+public sealed record VMwareUsbBindingSummary(
+    string DeviceKind,
+    string RawDeviceId,
+    string VendorId,
+    string ProductId,
+    bool HasModelCollisionWarning);
+
+public sealed record VMwareVmxInspection(
+    string VmxPath,
+    string DisplayName,
+    string GuestOs,
+    int MemoryMb,
+    int VirtualCpus,
+    bool IsLocked,
+    bool FullScreenAtPowerOn,
+    bool AllowHid,
+    IReadOnlyList<string> UsbAutoConnectRules);
+
 /// <summary>
-/// Official VMware Workstation seat orchestrator using documented vmrun.exe CLI (-T ws).
-/// 100% legal: zero OS patching, zero driver hacking, zero licensing bypass.
-/// Pairs cleanly with Linux (free) or properly licensed Windows guest VMs.
+/// Production-grade VMware Workstation Seat Orchestrator (official vmrun.exe -T ws + atomic VMX editor).
+/// Features:
+/// - Registry + Program Files auto-detection of vmrun.exe / vmware.exe
+/// - Automatic .vmx discovery across common lab folders
+/// - Deadlock-free async process runner with timeout & stdout/stderr drain
+/// - Atomic .vmx patching with .lck safety check & .vmx.bak backups
+/// - Exact VID:PID USB HID passthrough binding + duplicate-model collision detection
+/// - Linked clone builder & baseline snapshot create / list / revert / delete
+/// - Student hardening (disable drag-drop / clipboard host leakage)
+/// - Multi-monitor window snapping via VMwareWindowPlacer
 /// </summary>
-public sealed class VMwareSeatService
+public sealed partial class VMwareSeatService
 {
     private static readonly string[] VmrunCandidates =
     [
@@ -36,14 +67,19 @@ public sealed class VMwareSeatService
         @"C:\Program Files\VMware\VMware Workstation\vmware.exe"
     ];
 
-    public string? FindVmrunPath() => VmrunCandidates.FirstOrDefault(File.Exists);
+    private readonly VMwareWindowPlacer _windowPlacer = new();
 
-    public string? FindVmwareExePath() => VmwareCandidates.FirstOrDefault(File.Exists);
+    public string? FindVmrunPath() => FindBinary("vmrun.exe", VmrunCandidates);
 
-    public VMwareStatus GetStatus()
+    public string? FindVmwareExePath() => FindBinary("vmware.exe", VmwareCandidates);
+
+    public VMwareStatus GetStatus() => GetStatusAsync().GetAwaiter().GetResult();
+
+    public async Task<VMwareStatus> GetStatusAsync(CancellationToken ct = default)
     {
         string? vmrun = FindVmrunPath();
         string? vmware = FindVmwareExePath();
+        IReadOnlyList<string> discovered = DiscoverLocalVmxFiles();
 
         if (vmrun is null)
         {
@@ -53,10 +89,11 @@ public sealed class VMwareSeatService
                 VmwareExePath: vmware,
                 RunningVmCount: 0,
                 RunningVmxPaths: [],
+                DiscoveredVmxPaths: discovered,
                 Message: "VMware Workstation (vmrun.exe) not found.");
         }
 
-        VMwareActionResult listResult = RunVmrun(vmrun, "-T ws list");
+        VMwareActionResult listResult = await RunVmrunAsync(vmrun, "-T ws list", timeoutMs: 15000, ct).ConfigureAwait(false);
         if (!listResult.Ok)
         {
             return new VMwareStatus(
@@ -65,145 +102,284 @@ public sealed class VMwareSeatService
                 VmwareExePath: vmware,
                 RunningVmCount: 0,
                 RunningVmxPaths: [],
-                Message: $"vmrun detected, list returned error: {listResult.Error}");
+                DiscoveredVmxPaths: discovered,
+                Message: $"vmrun ready, list error: {listResult.Error}");
         }
 
-        var vmxList = new List<string>();
-        foreach (string rawLine in listResult.Output.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries))
-        {
-            string line = rawLine.Trim();
-            if (line.EndsWith(".vmx", StringComparison.OrdinalIgnoreCase))
-            {
-                vmxList.Add(line);
-            }
-        }
+        var running = listResult.Output
+            .Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries)
+            .Select(l => l.Trim())
+            .Where(l => l.EndsWith(".vmx", StringComparison.OrdinalIgnoreCase))
+            .ToList();
 
         return new VMwareStatus(
             IsInstalled: true,
             VmrunPath: vmrun,
             VmwareExePath: vmware,
-            RunningVmCount: vmxList.Count,
-            RunningVmxPaths: vmxList,
-            Message: $"VMware Workstation ready. Running VMs: {vmxList.Count}.");
+            RunningVmCount: running.Count,
+            RunningVmxPaths: running,
+            DiscoveredVmxPaths: discovered,
+            Message: $"VMware Workstation ready | Running: {running.Count} | Discovered: {discovered.Count} VMX");
     }
+
+    public IReadOnlyList<string> DiscoverLocalVmxFiles()
+    {
+        var roots = new List<string>
+        {
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "Virtual Machines"),
+            @"C:\APNSYSTEM\VMs",
+            @"D:\VMs",
+            @"G:\VMs",
+            @"G:\"
+        };
+
+        var found = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (string root in roots)
+        {
+            if (!Directory.Exists(root)) continue;
+            try
+            {
+                foreach (string file in EnumerateVmxSafe(root, maxDepth: 3))
+                {
+                    found.Add(Path.GetFullPath(file));
+                }
+            }
+            catch
+            {
+                // Skip inaccessible folders silently
+            }
+        }
+
+        return found.OrderBy(p => p, StringComparer.OrdinalIgnoreCase).ToList();
+    }
+
+    public VMwareVmxInspection? InspectVmx(string vmxPath)
+    {
+        if (!File.Exists(vmxPath)) return null;
+        try
+        {
+            VmxDocument doc = VmxDocument.Load(vmxPath);
+            var all = doc.GetAll();
+            int memMb = int.TryParse(doc.Get("memsize"), out int m) ? m : 0;
+            int vcpus = int.TryParse(doc.Get("numvcpus"), out int c) ? c : 1;
+            bool fullScreen = string.Equals(doc.Get("gui.fullScreenAtPowerOn"), "TRUE", StringComparison.OrdinalIgnoreCase);
+            bool allowHid = string.Equals(doc.Get("usb.generic.allowHID"), "TRUE", StringComparison.OrdinalIgnoreCase);
+            var usbRules = all
+                .Where(kv => kv.Key.StartsWith("usb.autoConnect.device", StringComparison.OrdinalIgnoreCase))
+                .OrderBy(kv => kv.Key, StringComparer.OrdinalIgnoreCase)
+                .Select(kv => $"{kv.Key} = {kv.Value}")
+                .ToList();
+
+            return new VMwareVmxInspection(
+                VmxPath: vmxPath,
+                DisplayName: doc.Get("displayName") ?? Path.GetFileNameWithoutExtension(vmxPath),
+                GuestOs: doc.Get("guestOS") ?? "unknown",
+                MemoryMb: memMb,
+                VirtualCpus: vcpus,
+                IsLocked: VmxDocument.IsVmLocked(vmxPath),
+                FullScreenAtPowerOn: fullScreen,
+                AllowHid: allowHid,
+                UsbAutoConnectRules: usbRules);
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    // --- Lifecycle Operations ---
 
     public VMwareActionResult StartVm(string vmxPath, bool showGui = true)
-    {
-        if (!File.Exists(vmxPath))
-        {
-            return new VMwareActionResult(false, 2, string.Empty, $"VMX file not found: {vmxPath}");
-        }
+        => StartVmAsync(vmxPath, showGui).GetAwaiter().GetResult();
 
-        string? vmrun = FindVmrunPath();
-        if (vmrun is null)
-        {
-            return new VMwareActionResult(false, 2, string.Empty, "vmrun.exe not installed.");
-        }
-
-        string mode = showGui ? "gui" : "nogui";
-        return RunVmrun(vmrun, $"-T ws start \"{vmxPath}\" {mode}");
-    }
+    public Task<VMwareActionResult> StartVmAsync(string vmxPath, bool showGui = true, CancellationToken ct = default)
+        => ExecuteForVmxAsync(vmxPath, $"start \"{vmxPath}\" {(showGui ? "gui" : "nogui")}", timeoutMs: 60000, ct);
 
     public VMwareActionResult StopVm(string vmxPath, bool soft = true)
-    {
-        string? vmrun = FindVmrunPath();
-        if (vmrun is null)
-        {
-            return new VMwareActionResult(false, 2, string.Empty, "vmrun.exe not installed.");
-        }
+        => StopVmAsync(vmxPath, soft).GetAwaiter().GetResult();
 
-        string mode = soft ? "soft" : "hard";
-        return RunVmrun(vmrun, $"-T ws stop \"{vmxPath}\" {mode}");
-    }
+    public Task<VMwareActionResult> StopVmAsync(string vmxPath, bool soft = true, CancellationToken ct = default)
+        => ExecuteForVmxAsync(vmxPath, $"stop \"{vmxPath}\" {(soft ? "soft" : "hard")}", timeoutMs: 60000, ct);
+
+    public Task<VMwareActionResult> ResetVmAsync(string vmxPath, bool soft = true, CancellationToken ct = default)
+        => ExecuteForVmxAsync(vmxPath, $"reset \"{vmxPath}\" {(soft ? "soft" : "hard")}", timeoutMs: 45000, ct);
 
     public VMwareActionResult SuspendVm(string vmxPath)
-    {
-        string? vmrun = FindVmrunPath();
-        if (vmrun is null)
-        {
-            return new VMwareActionResult(false, 2, string.Empty, "vmrun.exe not installed.");
-        }
+        => SuspendVmAsync(vmxPath).GetAwaiter().GetResult();
 
-        return RunVmrun(vmrun, $"-T ws suspend \"{vmxPath}\" soft");
-    }
+    public Task<VMwareActionResult> SuspendVmAsync(string vmxPath, CancellationToken ct = default)
+        => ExecuteForVmxAsync(vmxPath, $"suspend \"{vmxPath}\" soft", timeoutMs: 60000, ct);
+
+    // --- Snapshot Operations ---
 
     public VMwareActionResult CreateSnapshot(string vmxPath, string snapshotName = "CleanBaseline")
-    {
-        string? vmrun = FindVmrunPath();
-        if (vmrun is null)
-            return new VMwareActionResult(false, 2, string.Empty, "vmrun.exe not installed.");
-        if (!File.Exists(vmxPath))
-            return new VMwareActionResult(false, 2, string.Empty, $"VMX file not found: {vmxPath}");
+        => CreateSnapshotAsync(vmxPath, snapshotName).GetAwaiter().GetResult();
 
-        return RunVmrun(vmrun, $"-T ws snapshot \"{vmxPath}\" \"{snapshotName}\"");
-    }
+    public Task<VMwareActionResult> CreateSnapshotAsync(string vmxPath, string snapshotName = "CleanBaseline", CancellationToken ct = default)
+        => ExecuteForVmxAsync(vmxPath, $"snapshot \"{vmxPath}\" \"{snapshotName}\"", timeoutMs: 120000, ct);
 
     public VMwareActionResult RevertToSnapshot(string vmxPath, string snapshotName = "CleanBaseline")
-    {
-        string? vmrun = FindVmrunPath();
-        if (vmrun is null)
-            return new VMwareActionResult(false, 2, string.Empty, "vmrun.exe not installed.");
-        if (!File.Exists(vmxPath))
-            return new VMwareActionResult(false, 2, string.Empty, $"VMX file not found: {vmxPath}");
+        => RevertToSnapshotAsync(vmxPath, snapshotName).GetAwaiter().GetResult();
 
-        return RunVmrun(vmrun, $"-T ws revertToSnapshot \"{vmxPath}\" \"{snapshotName}\"");
-    }
+    public Task<VMwareActionResult> RevertToSnapshotAsync(string vmxPath, string snapshotName = "CleanBaseline", CancellationToken ct = default)
+        => ExecuteForVmxAsync(vmxPath, $"revertToSnapshot \"{vmxPath}\" \"{snapshotName}\"", timeoutMs: 90000, ct);
+
+    public Task<VMwareActionResult> DeleteSnapshotAsync(string vmxPath, string snapshotName, CancellationToken ct = default)
+        => ExecuteForVmxAsync(vmxPath, $"deleteSnapshot \"{vmxPath}\" \"{snapshotName}\"", timeoutMs: 90000, ct);
 
     public VMwareActionResult ListSnapshots(string vmxPath)
+        => ListSnapshotsAsync(vmxPath).GetAwaiter().GetResult();
+
+    public Task<VMwareActionResult> ListSnapshotsAsync(string vmxPath, CancellationToken ct = default)
+        => ExecuteForVmxAsync(vmxPath, $"listSnapshots \"{vmxPath}\"", timeoutMs: 20000, ct);
+
+    // --- Linked Clone Engine (SSD-Saving Multi-Seat Scaling) ---
+
+    public async Task<VMwareActionResult> CreateLinkedCloneAsync(
+        string sourceVmxPath,
+        string destinationVmxPath,
+        string cloneName,
+        string snapshotName = "CleanBaseline",
+        CancellationToken ct = default)
     {
         string? vmrun = FindVmrunPath();
-        if (vmrun is null)
-            return new VMwareActionResult(false, 2, string.Empty, "vmrun.exe not installed.");
-        if (!File.Exists(vmxPath))
-            return new VMwareActionResult(false, 2, string.Empty, $"VMX file not found: {vmxPath}");
+        if (vmrun is null) return new VMwareActionResult(false, 2, string.Empty, "vmrun.exe not installed.");
+        if (!File.Exists(sourceVmxPath)) return new VMwareActionResult(false, 2, string.Empty, $"Source VMX not found: {sourceVmxPath}");
 
-        return RunVmrun(vmrun, $"-T ws listSnapshots \"{vmxPath}\"");
+        string? destDir = Path.GetDirectoryName(destinationVmxPath);
+        if (!string.IsNullOrWhiteSpace(destDir)) Directory.CreateDirectory(destDir);
+
+        string args = $"-T ws clone \"{sourceVmxPath}\" \"{destinationVmxPath}\" linked -snapshot=\"{snapshotName}\" -cloneName=\"{cloneName}\"";
+        return await RunVmrunAsync(vmrun, args, timeoutMs: 180000, ct).ConfigureAwait(false);
     }
 
-    /// <summary>
-    /// Safely backs up the .vmx file (.vmx.bak) and writes USB HID auto-connect rules
-    /// so assigned seat keyboard/mouse route exclusively into the seat VM (zero ghost cursor).
-    /// </summary>
-    public VMwareActionResult ApplyUsbAutoConnectRules(
+    // --- USB HID Binding & Student Hardening ---
+
+    public IReadOnlyList<VMwareUsbBindingSummary> BuildUsbBindingsForSeat(
+        SeatConfig targetSeat,
+        IEnumerable<SeatConfig> allSeats)
+    {
+        var allOtherPairs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (SeatConfig s in allSeats.Where(x => x.SeatNumber != targetSeat.SeatNumber))
+        {
+            if (TryParseVidPid(s.KeyboardDeviceId, out string kv, out string kp)) allOtherPairs.Add($"{kv}:{kp}");
+            if (TryParseVidPid(s.MouseDeviceId, out string mv, out string mp)) allOtherPairs.Add($"{mv}:{mp}");
+        }
+
+        var result = new List<VMwareUsbBindingSummary>();
+        if (TryParseVidPid(targetSeat.KeyboardDeviceId, out string kbVid, out string kbPid))
+        {
+            result.Add(new VMwareUsbBindingSummary(
+                "Keyboard",
+                targetSeat.KeyboardDeviceId!,
+                kbVid,
+                kbPid,
+                allOtherPairs.Contains($"{kbVid}:{kbPid}")));
+        }
+
+        if (TryParseVidPid(targetSeat.MouseDeviceId, out string mVid, out string mPid))
+        {
+            result.Add(new VMwareUsbBindingSummary(
+                "Mouse",
+                targetSeat.MouseDeviceId!,
+                mVid,
+                mPid,
+                allOtherPairs.Contains($"{mVid}:{mPid}")));
+        }
+
+        return result;
+    }
+
+    public VMwareActionResult ApplySeatConfigurationToVmx(
         string vmxPath,
+        string seatDisplayName,
         IReadOnlyList<(string VendorId, string ProductId)> usbDevices,
-        bool fullScreenAtPowerOn = true)
+        bool fullScreenAtPowerOn = true,
+        bool hardenForStudent = true,
+        int? memoryMb = null,
+        int? vcpuCount = null)
     {
         if (!File.Exists(vmxPath))
+        {
             return new VMwareActionResult(false, 2, string.Empty, $"VMX file not found: {vmxPath}");
+        }
 
         try
         {
-            string backupPath = vmxPath + ".bak";
-            File.Copy(vmxPath, backupPath, overwrite: true);
+            VmxDocument doc = VmxDocument.Load(vmxPath);
 
-            var lines = File.ReadAllLines(vmxPath)
-                .Where(l =>
-                    !l.TrimStart().StartsWith("usb.generic.allowHID", StringComparison.OrdinalIgnoreCase) &&
-                    !l.TrimStart().StartsWith("usb.autoConnect.device", StringComparison.OrdinalIgnoreCase) &&
-                    !l.TrimStart().StartsWith("gui.fullScreenAtPowerOn", StringComparison.OrdinalIgnoreCase))
+            if (!string.IsNullOrWhiteSpace(seatDisplayName))
+            {
+                doc.Set("displayName", seatDisplayName);
+            }
+
+            if (memoryMb.HasValue && memoryMb.Value >= 1024)
+            {
+                doc.Set("memsize", memoryMb.Value.ToString());
+            }
+
+            if (vcpuCount.HasValue && vcpuCount.Value >= 1)
+            {
+                doc.Set("numvcpus", vcpuCount.Value.ToString());
+            }
+
+            // USB HID passthrough rules (deduplicated VID:PID)
+            doc.RemoveByPrefix("usb.autoConnect.device");
+            doc.Set("usb.generic.allowHID", "TRUE");
+            doc.Set("usb.generic.allowLastHID", "TRUE");
+
+            var uniqueDevices = usbDevices
+                .Select(d => (Vid: d.VendorId.ToLowerInvariant(), Pid: d.ProductId.ToLowerInvariant()))
+                .Distinct()
                 .ToList();
 
-            lines.Add("usb.generic.allowHID = \"TRUE\"");
-            if (fullScreenAtPowerOn)
+            for (int i = 0; i < uniqueDevices.Count; i++)
             {
-                lines.Add("gui.fullScreenAtPowerOn = \"TRUE\"");
+                doc.Set($"usb.autoConnect.device{i}", $"vid:{uniqueDevices[i].Vid} pid:{uniqueDevices[i].Pid}");
             }
 
-            for (int i = 0; i < usbDevices.Count; i++)
+            // Display & performance defaults
+            doc.Set("gui.fullScreenAtPowerOn", fullScreenAtPowerOn ? "TRUE" : "FALSE");
+            doc.Set("mks.enable3d", "TRUE");
+            doc.Set("msg.autoAnswer", "TRUE");
+
+            // Student workspace hardening (blocks accidental host drag-drop / clipboard leaks)
+            if (hardenForStudent)
             {
-                var (vid, pid) = usbDevices[i];
-                lines.Add($"usb.autoConnect.device{i} = \"vid:{vid.ToLowerInvariant()} pid:{pid.ToLowerInvariant()}\"");
+                doc.Set("isolation.tools.dnd.disable", "TRUE");
+                doc.Set("isolation.tools.copy.disable", "TRUE");
+                doc.Set("isolation.tools.paste.disable", "TRUE");
+                doc.Set("isolation.tools.hgfs.disable", "TRUE");
+            }
+            else
+            {
+                doc.Set("isolation.tools.dnd.disable", "FALSE");
+                doc.Set("isolation.tools.copy.disable", "FALSE");
+                doc.Set("isolation.tools.paste.disable", "FALSE");
             }
 
-            File.WriteAllLines(vmxPath, lines);
-            return new VMwareActionResult(true, 0, $"Updated {vmxPath} with {usbDevices.Count} USB auto-connect rule(s). Backup: {backupPath}", string.Empty);
+            doc.SaveAtomic(createBackup: true);
+
+            return new VMwareActionResult(
+                Ok: true,
+                ExitCode: 0,
+                Output: $"Patched '{Path.GetFileName(vmxPath)}' ({uniqueDevices.Count} unique USB rule(s), FullScreen={fullScreenAtPowerOn}, Hardened={hardenForStudent}). Backup: .vmx.bak",
+                Error: string.Empty);
         }
         catch (Exception ex)
         {
             return new VMwareActionResult(false, -1, string.Empty, ex.Message);
         }
     }
+
+    // Kept for backwards compatibility with earlier callers
+    public VMwareActionResult ApplyUsbAutoConnectRules(
+        string vmxPath,
+        IReadOnlyList<(string VendorId, string ProductId)> usbDevices,
+        bool fullScreenAtPowerOn = true)
+        => ApplySeatConfigurationToVmx(vmxPath, string.Empty, usbDevices, fullScreenAtPowerOn, hardenForStudent: false);
+
+    // --- Monitor Launch & Placement ---
 
     public bool LaunchFullscreen(string vmxPath)
     {
@@ -222,7 +398,64 @@ public sealed class VMwareSeatService
         return true;
     }
 
-    private static VMwareActionResult RunVmrun(string vmrunPath, string arguments)
+    public async Task<VMwareActionResult> LaunchOnMonitorAsync(
+        string vmxPath,
+        MonitorBounds targetMonitor,
+        bool startIfStopped = true,
+        CancellationToken ct = default)
+    {
+        if (!File.Exists(vmxPath))
+        {
+            return new VMwareActionResult(false, 2, string.Empty, $"VMX file not found: {vmxPath}");
+        }
+
+        string displayName = InspectVmx(vmxPath)?.DisplayName ?? Path.GetFileNameWithoutExtension(vmxPath);
+
+        if (startIfStopped)
+        {
+            VMwareStatus status = await GetStatusAsync(ct).ConfigureAwait(false);
+            bool alreadyRunning = status.RunningVmxPaths.Any(p => string.Equals(p, vmxPath, StringComparison.OrdinalIgnoreCase));
+            if (!alreadyRunning)
+            {
+                VMwareActionResult startRes = await StartVmAsync(vmxPath, showGui: true, ct).ConfigureAwait(false);
+                if (!startRes.Ok)
+                {
+                    return startRes;
+                }
+            }
+        }
+
+        bool placed = await Task.Run(() => _windowPlacer.PlaceVmWindowOnMonitor(displayName, targetMonitor, timeoutMs: 12000), ct).ConfigureAwait(false);
+        return placed
+            ? new VMwareActionResult(true, 0, $"VM '{displayName}' placed on {targetMonitor.DeviceName} ({targetMonitor.Width}x{targetMonitor.Height}).", string.Empty)
+            : new VMwareActionResult(false, 1, string.Empty, $"VM started, but GUI window '{displayName}' could not be matched within 12s.");
+    }
+
+    // --- Helpers ---
+
+    public static bool TryParseVidPid(string? deviceId, out string vendorId, out string productId)
+    {
+        vendorId = string.Empty;
+        productId = string.Empty;
+        if (string.IsNullOrWhiteSpace(deviceId)) return false;
+
+        Match m = VidPidRegex().Match(deviceId);
+        if (!m.Success) return false;
+
+        vendorId = m.Groups[1].Value.ToUpperInvariant();
+        productId = m.Groups[2].Value.ToUpperInvariant();
+        return true;
+    }
+
+    private async Task<VMwareActionResult> ExecuteForVmxAsync(string vmxPath, string subCommand, int timeoutMs, CancellationToken ct)
+    {
+        string? vmrun = FindVmrunPath();
+        if (vmrun is null) return new VMwareActionResult(false, 2, string.Empty, "vmrun.exe not installed.");
+        if (!File.Exists(vmxPath)) return new VMwareActionResult(false, 2, string.Empty, $"VMX file not found: {vmxPath}");
+        return await RunVmrunAsync(vmrun, $"-T ws {subCommand}", timeoutMs, ct).ConfigureAwait(false);
+    }
+
+    private static async Task<VMwareActionResult> RunVmrunAsync(string vmrunPath, string arguments, int timeoutMs, CancellationToken ct)
     {
         try
         {
@@ -242,19 +475,93 @@ public sealed class VMwareSeatService
                 return new VMwareActionResult(false, -1, string.Empty, "Failed to spawn vmrun.exe.");
             }
 
-            string stdout = proc.StandardOutput.ReadToEnd();
-            string stderr = proc.StandardError.ReadToEnd();
-            proc.WaitForExit(30000);
+            // Drain stdout & stderr concurrently to avoid buffer deadlocks on large vmrun output
+            Task<string> outTask = proc.StandardOutput.ReadToEndAsync(ct);
+            Task<string> errTask = proc.StandardError.ReadToEndAsync(ct);
+
+            using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            timeoutCts.CancelAfter(timeoutMs);
+
+            try
+            {
+                await proc.WaitForExitAsync(timeoutCts.Token).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException)
+            {
+                try { proc.Kill(entireProcessTree: true); } catch { }
+                return new VMwareActionResult(false, -2, string.Empty, $"vmrun timed out after {timeoutMs / 1000}s.");
+            }
+
+            string stdout = (await outTask.ConfigureAwait(false)).Trim();
+            string stderr = (await errTask.ConfigureAwait(false)).Trim();
 
             return new VMwareActionResult(
                 Ok: proc.ExitCode == 0,
                 ExitCode: proc.ExitCode,
-                Output: stdout.Trim(),
-                Error: stderr.Trim());
+                Output: stdout,
+                Error: stderr);
         }
         catch (Exception ex)
         {
             return new VMwareActionResult(false, -1, string.Empty, ex.Message);
         }
     }
+
+    private static string? FindBinary(string exeName, string[] staticCandidates)
+    {
+        string? hit = staticCandidates.FirstOrDefault(File.Exists);
+        if (hit is not null) return hit;
+
+        string[] regPaths =
+        [
+            @"SOFTWARE\WOW6432Node\VMware, Inc.\VMware Workstation",
+            @"SOFTWARE\VMware, Inc.\VMware Workstation"
+        ];
+
+        foreach (string regPath in regPaths)
+        {
+            try
+            {
+                using RegistryKey? key = Registry.LocalMachine.OpenSubKey(regPath);
+                string? installDir = key?.GetValue("InstallPath")?.ToString();
+                if (!string.IsNullOrWhiteSpace(installDir))
+                {
+                    string candidate = Path.Combine(installDir, exeName);
+                    if (File.Exists(candidate)) return candidate;
+                }
+            }
+            catch { }
+        }
+
+        return null;
+    }
+
+    private static IEnumerable<string> EnumerateVmxSafe(string root, int maxDepth)
+    {
+        var stack = new Stack<(string Dir, int Depth)>();
+        stack.Push((root, 0));
+
+        while (stack.Count > 0)
+        {
+            var (dir, depth) = stack.Pop();
+            string[] files = [];
+            try { files = Directory.GetFiles(dir, "*.vmx"); } catch { }
+            foreach (string f in files) yield return f;
+
+            if (depth >= maxDepth) continue;
+
+            string[] subs = [];
+            try { subs = Directory.GetDirectories(dir); } catch { }
+            foreach (string sub in subs)
+            {
+                string name = Path.GetFileName(sub);
+                if (name.StartsWith('$') || name.Equals("System Volume Information", StringComparison.OrdinalIgnoreCase) || name.Equals("Windows", StringComparison.OrdinalIgnoreCase))
+                    continue;
+                stack.Push((sub, depth + 1));
+            }
+        }
+    }
+
+    [GeneratedRegex(@"VID_([0-9A-Fa-f]{4})&PID_([0-9A-Fa-f]{4})", RegexOptions.Compiled)]
+    private static partial Regex VidPidRegex();
 }

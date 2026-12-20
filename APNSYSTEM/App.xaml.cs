@@ -48,6 +48,49 @@ public partial class App : Application
             return;
         }
 
+        if (e.Args.Any(a => string.Equals(a, "--vmware-selftest", StringComparison.OrdinalIgnoreCase)))
+        {
+            var svc = new APNSYSTEM.Engine.Services.VMwareSeatService();
+            var status = svc.GetStatus();
+            string tmpDir = Path.Combine(Path.GetTempPath(), "apn_vmx_selftest");
+            if (Directory.Exists(tmpDir)) Directory.Delete(tmpDir, true);
+            Directory.CreateDirectory(tmpDir);
+            string tmpVmx = Path.Combine(tmpDir, "Seat2Test.vmx");
+            File.WriteAllText(tmpVmx,
+                ".encoding = \"windows-1252\"\n# Comment preserved\ndisplayName = \"Old\"\nguestOS = \"windows11-64\"\nmemsize = \"4096\"\nnumvcpus = \"2\"\nusb.autoConnect.device0 = \"vid:0000 pid:0000\"\n");
+
+            var patchRes = svc.ApplySeatConfigurationToVmx(
+                tmpVmx, "APNSYSTEM - Seat 2",
+                [("1A2C", "2124"), ("1C4F", "0048")],
+                fullScreenAtPowerOn: true, hardenForStudent: true, memoryMb: 6144, vcpuCount: 2);
+            bool backupOk = File.Exists(tmpVmx + ".bak");
+            var inspected = svc.InspectVmx(tmpVmx);
+
+            Directory.CreateDirectory(tmpVmx + ".lck");
+            var lockRes = svc.ApplySeatConfigurationToVmx(tmpVmx, "Blocked", [("1A2C", "2124")]);
+
+            var s1 = new APNSYSTEM.Models.SeatConfig { SeatNumber = 1, KeyboardDeviceId = @"\\?\HID#VID_1A2C&PID_2124#a" };
+            var s2 = new APNSYSTEM.Models.SeatConfig { SeatNumber = 2, KeyboardDeviceId = @"\\?\HID#VID_1A2C&PID_2124#b", MouseDeviceId = @"\\?\HID#VID_1C4F&PID_0048#m" };
+            var usbCheck = svc.BuildUsbBindingsForSeat(s2, [s1, s2]);
+
+            string outPath = Path.Combine(AppContext.BaseDirectory, "vmware-selftest.json");
+            File.WriteAllText(outPath, JsonSerializer.Serialize(new
+            {
+                status,
+                patchOk = patchRes.Ok,
+                patchMessage = patchRes.Output,
+                backupOk,
+                inspected,
+                lockGuardBlocked = !lockRes.Ok,
+                lockGuardMessage = lockRes.Error,
+                usbCollisionCheck = usbCheck
+            }, new JsonSerializerOptions { WriteIndented = true }));
+
+            try { Directory.Delete(tmpDir, true); } catch { }
+            Shutdown(patchRes.Ok && backupOk && !lockRes.Ok && status.IsInstalled ? 0 : 4);
+            return;
+        }
+
         var mainWindow = new MainWindow();
         mainWindow.Show();
     }

@@ -438,6 +438,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         OpenConfigFolderCommand = new RelayCommand(_ => OpenConfigFolder());
 
         LoadCollectionsFromConfig();
+        EnginePanel.AttachSeatConfigProvider(() => Seats.Select(s => s.Model).ToList());
         RefreshHardware();
     }
 

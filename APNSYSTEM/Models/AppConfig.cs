@@ -30,6 +30,13 @@ public sealed class SeatConfig
     public string? MouseDeviceId { get; set; }
 
     public string? AssignedStudentId { get; set; }
+
+    // Phase V1-V4 — Optional VMware Workstation seat binding (backward-compatible)
+    public string? VmwareVmxPath { get; set; }
+    public string BaselineSnapshotName { get; set; } = "CleanBaseline";
+    public bool UsbPassthroughEnabled { get; set; } = true;
+    public bool VmAutoFullScreen { get; set; } = true;
+    public bool HardenVmForStudent { get; set; } = true;
 }
 
 public sealed class StudentProfile
