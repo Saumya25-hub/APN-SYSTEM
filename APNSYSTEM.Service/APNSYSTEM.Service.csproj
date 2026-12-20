@@ -1,0 +1,31 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AssemblyName>APNSYSTEM.Service</AssemblyName>
+    <RootNamespace>APNSYSTEM.Service</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Extensions.Hosting.WindowsServices" Version="10.0.0" />
+    <PackageReference Include="System.Management" Version="11.0.1" />
+  </ItemGroup>
+
+  <!-- Reuse pure Engine Core, IPC contracts, and read-only hardware services without pulling in WPF -->
+  <ItemGroup>
+    <Compile Include="..\APNSYSTEM\Models\Phase1Models.cs" Link="Shared\Models\Phase1Models.cs" />
+    <Compile Include="..\APNSYSTEM\Services\SystemInfoService.cs" Link="Shared\Services\SystemInfoService.cs" />
+    <Compile Include="..\APNSYSTEM\Services\DeviceService.cs" Link="Shared\Services\DeviceService.cs" />
+    <Compile Include="..\APNSYSTEM\Services\CapacityCalculator.cs" Link="Shared\Services\CapacityCalculator.cs" />
+    <Compile Include="..\APNSYSTEM\Engine\Models\EngineModels.cs" Link="Shared\Engine\Models\EngineModels.cs" />
+    <Compile Include="..\APNSYSTEM\Engine\Services\OsCapabilityScanner.cs" Link="Shared\Engine\Services\OsCapabilityScanner.cs" />
+    <Compile Include="..\APNSYSTEM\Engine\Services\PermissionConsentService.cs" Link="Shared\Engine\Services\PermissionConsentService.cs" />
+    <Compile Include="..\APNSYSTEM\Engine\Services\EngineBackendSelector.cs" Link="Shared\Engine\Services\EngineBackendSelector.cs" />
+    <Compile Include="..\APNSYSTEM\Engine\EngineHost.cs" Link="Shared\Engine\EngineHost.cs" />
+    <Compile Include="..\APNSYSTEM\Engine\Ipc\IpcContracts.cs" Link="Shared\Engine\Ipc\IpcContracts.cs" />
+  </ItemGroup>
+
+</Project>

@@ -12,6 +12,7 @@ obj/
 # Runtime generated reports & local state
 report.json
 engine-scan.json
+engine-ping.json
 consent.json
 engine-audit.log
 config/

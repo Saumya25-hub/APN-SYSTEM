@@ -1,0 +1,177 @@
+using System.Buffers.Binary;
+using System.IO;
+using System.IO.Pipes;
+using System.Text;
+using System.Text.Json;
+
+namespace APNSYSTEM.Engine.Ipc;
+
+public static class IpcProtocol
+{
+    public const string PipeName = "APNSYSTEM.Engine.v1";
+    public const int ProtocolVersion = 1;
+    public const int MaxFrameBytes = 1024 * 1024; // 1 MiB anti-DoS cap
+
+    public const string ProductionSddl = "D:P(A;;GA;;;SY)(A;;GA;;;BA)";
+
+    public static readonly JsonSerializerOptions JsonOptions = new()
+    {
+        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+        PropertyNameCaseInsensitive = true,
+        WriteIndented = false
+    };
+
+    public static async Task WriteFrameAsync<T>(Stream stream, T payload, CancellationToken ct = default)
+    {
+        byte[] jsonBytes = JsonSerializer.SerializeToUtf8Bytes(payload, JsonOptions);
+        if (jsonBytes.Length > MaxFrameBytes)
+        {
+            throw new InvalidOperationException($"IPC frame size {jsonBytes.Length} exceeds max {MaxFrameBytes} bytes.");
+        }
+
+        byte[] lengthPrefix = new byte[4];
+        BinaryPrimitives.WriteInt32LittleEndian(lengthPrefix, jsonBytes.Length);
+
+        await stream.WriteAsync(lengthPrefix, ct).ConfigureAwait(false);
+        await stream.WriteAsync(jsonBytes, ct).ConfigureAwait(false);
+        await stream.FlushAsync(ct).ConfigureAwait(false);
+    }
+
+    public static async Task<T?> ReadFrameAsync<T>(Stream stream, CancellationToken ct = default)
+    {
+        byte[] lengthPrefix = new byte[4];
+        int headerRead = await ReadExactAsync(stream, lengthPrefix, ct).ConfigureAwait(false);
+        if (headerRead == 0)
+        {
+            return default;
+        }
+        if (headerRead < 4)
+        {
+            throw new EndOfStreamException("Truncated IPC frame header.");
+        }
+
+        int length = BinaryPrimitives.ReadInt32LittleEndian(lengthPrefix);
+        if (length <= 0 || length > MaxFrameBytes)
+        {
+            throw new InvalidDataException($"Invalid IPC frame length: {length}.");
+        }
+
+        byte[] payload = new byte[length];
+        int bodyRead = await ReadExactAsync(stream, payload, ct).ConfigureAwait(false);
+        if (bodyRead < length)
+        {
+            throw new EndOfStreamException("Truncated IPC frame payload.");
+        }
+
+        return JsonSerializer.Deserialize<T>(payload, JsonOptions);
+    }
+
+    private static async Task<int> ReadExactAsync(Stream stream, byte[] buffer, CancellationToken ct)
+    {
+        int totalRead = 0;
+        while (totalRead < buffer.Length)
+        {
+            int read = await stream.ReadAsync(buffer.AsMemory(totalRead, buffer.Length - totalRead), ct).ConfigureAwait(false);
+            if (read == 0)
+            {
+                break;
+            }
+            totalRead += read;
+        }
+        return totalRead;
+    }
+}
+
+public static class IpcCommands
+{
+    public const string Ping = "ping";
+    public const string GetStatus = "get_status";
+    public const string RunScan = "run_scan";
+    public const string GetConsentManifest = "get_consent_manifest";
+    public const string GrantConsent = "grant_consent";
+    public const string RevokeConsent = "revoke_consent";
+    public const string GetAuditTail = "get_audit_tail";
+    public const string ApplyEngineConfig = "apply_engine_config";
+}
+
+public sealed record IpcRequest(
+    int ProtocolVersion,
+    string RequestId,
+    string Command,
+    JsonElement? Payload = null);
+
+public sealed record IpcResponse(
+    int ProtocolVersion,
+    string RequestId,
+    bool Ok,
+    string? ErrorCode,
+    string? ErrorMessage,
+    JsonElement? Data = null)
+{
+    public static IpcResponse Success(string requestId, object? data = null)
+    {
+        JsonElement? element = data is null
+            ? null
+            : JsonSerializer.SerializeToElement(data, IpcProtocol.JsonOptions);
+        return new IpcResponse(IpcProtocol.ProtocolVersion, requestId, true, null, null, element);
+    }
+
+    public static IpcResponse Failure(string requestId, string errorCode, string errorMessage)
+        => new(IpcProtocol.ProtocolVersion, requestId, false, errorCode, errorMessage, null);
+}
+
+public sealed record PingResponse(
+    string EngineVersion,
+    int ProtocolVersion,
+    int ProcessId,
+    int SessionId,
+    bool RunningAsService,
+    string PipeSecurityMode,
+    double UptimeSeconds);
+
+public sealed record EngineServiceStatusResponse(
+    bool IsElevated,
+    bool ConsentValid,
+    string ManifestVersion,
+    string RecommendedBackend,
+    int EstimatedSafeSeats,
+    DateTimeOffset? LastScanAt,
+    string AuditLogPath);
+
+public sealed record ConsentManifestResponse(
+    string ManifestVersion,
+    string ManifestSha256,
+    IReadOnlyList<APNSYSTEM.Engine.Models.PermissionItem> Permissions);
+
+public sealed record GrantConsentRequest(
+    string ManifestVersion,
+    string ManifestSha256,
+    IReadOnlyList<string>? ApprovedScopes = null);
+
+public sealed record AuditTailRequest(int LineCount = 50);
+
+public sealed record AuditTailResponse(
+    string AuditLogPath,
+    IReadOnlyList<string> Lines);
+
+public sealed class EngineIpcClient(string pipeName = IpcProtocol.PipeName)
+{
+    private readonly string _pipeName = pipeName;
+
+    public async Task<IpcResponse> SendAsync(string command, object? payload = null, int timeoutMs = 5000, CancellationToken ct = default)
+    {
+        using var pipe = new NamedPipeClientStream(".", _pipeName, PipeDirection.InOut, PipeOptions.Asynchronous);
+        await pipe.ConnectAsync(timeoutMs, ct).ConfigureAwait(false);
+
+        string requestId = Guid.NewGuid().ToString("N")[..12];
+        JsonElement? payloadElement = payload is null
+            ? null
+            : JsonSerializer.SerializeToElement(payload, IpcProtocol.JsonOptions);
+
+        var request = new IpcRequest(IpcProtocol.ProtocolVersion, requestId, command, payloadElement);
+        await IpcProtocol.WriteFrameAsync(pipe, request, ct).ConfigureAwait(false);
+
+        IpcResponse? response = await IpcProtocol.ReadFrameAsync<IpcResponse>(pipe, ct).ConfigureAwait(false);
+        return response ?? IpcResponse.Failure(requestId, "EMPTY_RESPONSE", "Service closed pipe without responding.");
+    }
+}

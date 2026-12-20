@@ -1,0 +1,179 @@
+using System.Diagnostics;
+using System.Text.Json;
+using APNSYSTEM.Engine;
+using APNSYSTEM.Engine.Ipc;
+using APNSYSTEM.Engine.Models;
+using APNSYSTEM.Engine.Services;
+
+namespace APNSYSTEM.Service.Services;
+
+public sealed class EngineCommandDispatcher
+{
+    private readonly EngineHost _engineHost;
+    private readonly AuditLogger _auditLogger;
+    private readonly bool _runningAsService;
+    private readonly string _pipeSecurityMode;
+    private readonly DateTimeOffset _startedAt = DateTimeOffset.Now;
+
+    private EngineDiagnosticBundle? _lastBundle;
+
+    public EngineCommandDispatcher(
+        EngineHost engineHost,
+        AuditLogger auditLogger,
+        bool runningAsService,
+        string pipeSecurityMode)
+    {
+        _engineHost = engineHost;
+        _auditLogger = auditLogger;
+        _runningAsService = runningAsService;
+        _pipeSecurityMode = pipeSecurityMode;
+    }
+
+    public IpcResponse Dispatch(IpcRequest request, string callerIdentity)
+    {
+        if (request.ProtocolVersion != IpcProtocol.ProtocolVersion)
+        {
+            _auditLogger.Write("WARN", "IPC_PROTOCOL_MISMATCH", callerIdentity, $"client={request.ProtocolVersion} server={IpcProtocol.ProtocolVersion}");
+            return IpcResponse.Failure(request.RequestId, "PROTOCOL_MISMATCH", $"Unsupported protocol version {request.ProtocolVersion}.");
+        }
+
+        try
+        {
+            return request.Command switch
+            {
+                IpcCommands.Ping => HandlePing(request.RequestId, callerIdentity),
+                IpcCommands.GetStatus => HandleGetStatus(request.RequestId, callerIdentity),
+                IpcCommands.RunScan => HandleRunScan(request.RequestId, callerIdentity),
+                IpcCommands.GetConsentManifest => HandleGetManifest(request.RequestId, callerIdentity),
+                IpcCommands.GrantConsent => HandleGrantConsent(request, callerIdentity),
+                IpcCommands.RevokeConsent => HandleRevokeConsent(request.RequestId, callerIdentity),
+                IpcCommands.GetAuditTail => HandleGetAuditTail(request, callerIdentity),
+                IpcCommands.ApplyEngineConfig => HandleApplyEngineConfig(request.RequestId, callerIdentity),
+                _ => HandleUnknown(request, callerIdentity)
+            };
+        }
+        catch (Exception ex)
+        {
+            _auditLogger.Write("ERROR", "IPC_HANDLER_ERROR", callerIdentity, $"cmd={request.Command} err={ex.Message}");
+            return IpcResponse.Failure(request.RequestId, "INTERNAL_ERROR", ex.Message);
+        }
+    }
+
+    private IpcResponse HandlePing(string requestId, string caller)
+    {
+        using Process proc = Process.GetCurrentProcess();
+        var data = new PingResponse(
+            EngineVersion: EngineHost.EngineVersion,
+            ProtocolVersion: IpcProtocol.ProtocolVersion,
+            ProcessId: proc.Id,
+            SessionId: proc.SessionId,
+            RunningAsService: _runningAsService,
+            PipeSecurityMode: _pipeSecurityMode,
+            UptimeSeconds: Math.Round((DateTimeOffset.Now - _startedAt).TotalSeconds, 2));
+
+        _auditLogger.Write("INFO", "IPC_PING", caller, $"session={proc.SessionId} service={_runningAsService}");
+        return IpcResponse.Success(requestId, data);
+    }
+
+    private IpcResponse HandleGetStatus(string requestId, string caller)
+    {
+        bool consentValid = _engineHost.ConsentService.IsConsentValid();
+        var data = new EngineServiceStatusResponse(
+            IsElevated: OsCapabilityScanner.IsProcessElevated(),
+            ConsentValid: consentValid,
+            ManifestVersion: PermissionConsentService.CurrentManifestVersion,
+            RecommendedBackend: _lastBundle?.Verdict.RecommendedBackend.ToString() ?? "NotScannedYet",
+            EstimatedSafeSeats: _lastBundle?.Verdict.EstimatedSafeSeats ?? 0,
+            LastScanAt: _lastBundle?.GeneratedAt,
+            AuditLogPath: _auditLogger.LogPath);
+
+        _auditLogger.Write("INFO", "IPC_GET_STATUS", caller, $"consent={consentValid} backend={data.RecommendedBackend}");
+        return IpcResponse.Success(requestId, data);
+    }
+
+    private IpcResponse HandleRunScan(string requestId, string caller)
+    {
+        _lastBundle = _engineHost.RunDiagnosticScan();
+        _engineHost.WriteDiagnosticBundle(_lastBundle);
+        _auditLogger.Write("INFO", "IPC_RUN_SCAN", caller, $"backend={_lastBundle.Verdict.RecommendedBackend} seats={_lastBundle.Verdict.EstimatedSafeSeats}");
+        return IpcResponse.Success(requestId, _lastBundle);
+    }
+
+    private IpcResponse HandleGetManifest(string requestId, string caller)
+    {
+        var data = new ConsentManifestResponse(
+            ManifestVersion: PermissionConsentService.CurrentManifestVersion,
+            ManifestSha256: _engineHost.ConsentService.ComputeManifestHash(),
+            Permissions: _engineHost.ConsentService.Manifest);
+
+        _auditLogger.Write("INFO", "IPC_GET_MANIFEST", caller, $"version={data.ManifestVersion}");
+        return IpcResponse.Success(requestId, data);
+    }
+
+    private IpcResponse HandleGrantConsent(IpcRequest request, string caller)
+    {
+        if (request.Payload is null)
+        {
+            return IpcResponse.Failure(request.RequestId, "MISSING_PAYLOAD", "GrantConsent requires manifestVersion and manifestSha256.");
+        }
+
+        GrantConsentRequest? req = request.Payload.Value.Deserialize<GrantConsentRequest>(IpcProtocol.JsonOptions);
+        if (req is null)
+        {
+            return IpcResponse.Failure(request.RequestId, "INVALID_PAYLOAD", "Could not parse GrantConsentRequest.");
+        }
+
+        string expectedHash = _engineHost.ConsentService.ComputeManifestHash();
+        if (!string.Equals(req.ManifestVersion, PermissionConsentService.CurrentManifestVersion, StringComparison.Ordinal) ||
+            !string.Equals(req.ManifestSha256, expectedHash, StringComparison.OrdinalIgnoreCase))
+        {
+            _auditLogger.Write("SECURITY", "CONSENT_REJECTED", caller, "Manifest version or SHA-256 mismatch.");
+            return IpcResponse.Failure(request.RequestId, "MANIFEST_MISMATCH", "Manifest version or SHA-256 does not match current server manifest.");
+        }
+
+        ConsentRecord record = _engineHost.ConsentService.GrantConsent(req.ApprovedScopes);
+        _auditLogger.Write("SECURITY", "CONSENT_GRANTED_IPC", caller, $"version={record.ManifestVersion} scopes={record.ApprovedScopes.Count}");
+        return IpcResponse.Success(request.RequestId, record);
+    }
+
+    private IpcResponse HandleRevokeConsent(string requestId, string caller)
+    {
+        _engineHost.ConsentService.RevokeConsent();
+        _auditLogger.Write("SECURITY", "CONSENT_REVOKED_IPC", caller, "Explicit revoke received via IPC.");
+        return IpcResponse.Success(requestId, new { revoked = true });
+    }
+
+    private IpcResponse HandleGetAuditTail(IpcRequest request, string caller)
+    {
+        int lineCount = 50;
+        if (request.Payload is JsonElement elem)
+        {
+            AuditTailRequest? tailReq = elem.Deserialize<AuditTailRequest>(IpcProtocol.JsonOptions);
+            if (tailReq is not null)
+            {
+                lineCount = tailReq.LineCount;
+            }
+        }
+
+        var lines = _auditLogger.ReadTail(lineCount);
+        return IpcResponse.Success(request.RequestId, new AuditTailResponse(_auditLogger.LogPath, lines));
+    }
+
+    private IpcResponse HandleApplyEngineConfig(string requestId, string caller)
+    {
+        if (!_engineHost.ConsentService.IsConsentValid())
+        {
+            _auditLogger.Write("SECURITY", "APPLY_BLOCKED_NO_CONSENT", caller, "Blocked privileged action: consent not granted.");
+            return IpcResponse.Failure(requestId, "CONSENT_REQUIRED", "Explicit user consent must be granted before applying engine config.");
+        }
+
+        _auditLogger.Write("INFO", "APPLY_NOT_IMPLEMENTED", caller, "Engine session/display execution arrives in Phases E2-E4.");
+        return IpcResponse.Failure(requestId, "PHASE_NOT_IMPLEMENTED", "Consent verified. Actual session/display/input orchestration is scheduled for Phases E2-E4.");
+    }
+
+    private IpcResponse HandleUnknown(IpcRequest request, string caller)
+    {
+        _auditLogger.Write("WARN", "IPC_UNKNOWN_COMMAND", caller, $"cmd={request.Command}");
+        return IpcResponse.Failure(request.RequestId, "UNKNOWN_COMMAND", $"Unknown command: {request.Command}");
+    }
+}
