@@ -81,6 +81,11 @@ public sealed class EnginePanelViewModel : ObservableObject
     public bool VmAutoFullScreen { get => _vmAutoFullScreen; set => SetProperty(ref _vmAutoFullScreen, value); }
     public bool IsVmBusy { get => _isVmBusy; private set => SetProperty(ref _isVmBusy, value); }
 
+    public void SetVmPassword(string? password)
+    {
+        _vmwareLab.Service.SetSessionPassword(password);
+    }
+
     public RelayCommand RunDeepScanCommand { get; }
     public RelayCommand CheckServiceCommand { get; }
     public RelayCommand GrantConsentCommand { get; }
@@ -487,7 +492,7 @@ public sealed class EnginePanelViewModel : ObservableObject
             : string.Join(" | ", info.UsbAutoConnectRules);
 
         VmxInspectionSummary =
-            $"{info.DisplayName} ({info.GuestOs})  •  {info.MemoryMb} MB RAM / {info.VirtualCpus} vCPU  •  Locked: {info.IsLocked}\n" +
+            $"{info.DisplayName} ({info.GuestOs})  •  {info.MemoryMb} MB RAM / {info.VirtualCpus} vCPU  •  Locked: {info.IsLocked}  •  Encrypted: {info.IsEncrypted}\n" +
             $"FullScreen: {info.FullScreenAtPowerOn}  •  AllowHID: {info.AllowHid}  •  USB Rules: {usbText}";
     }
 

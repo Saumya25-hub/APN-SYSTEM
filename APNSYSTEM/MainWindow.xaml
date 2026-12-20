@@ -492,6 +492,23 @@
                                         <TextBlock Text="{Binding VmxInspectionSummary}" FontSize="11" Foreground="#CBD5E1" TextWrapping="Wrap"/>
                                     </Border>
 
+                                    <Grid Margin="0,0,0,8">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="Auto"/>
+                                            <ColumnDefinition Width="*"/>
+                                        </Grid.ColumnDefinitions>
+                                        <TextBlock Text="VM Password (if encrypted):" FontSize="11" Foreground="#94A3B8" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                                        <PasswordBox Grid.Column="1"
+                                                     Background="#0F172A"
+                                                     Foreground="#F8FAFC"
+                                                     BorderBrush="#475569"
+                                                     BorderThickness="1"
+                                                     Padding="6,3"
+                                                     FontSize="11.5"
+                                                     ToolTip="In-memory only (never saved or logged). Passed via vmrun -vp for encrypted Windows 11 TPM VMs."
+                                                     PasswordChanged="VmPasswordBox_PasswordChanged"/>
+                                    </Grid>
+
                                     <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
                                         <CheckBox Content="Auto Fullscreen" IsChecked="{Binding VmAutoFullScreen}" Foreground="#E2E8F0" FontSize="11.5" Margin="0,0,14,0"/>
                                         <CheckBox Content="Harden (Block Drag-Drop / Clipboard)" IsChecked="{Binding HardenVmForStudent}" Foreground="#E2E8F0" FontSize="11.5"/>

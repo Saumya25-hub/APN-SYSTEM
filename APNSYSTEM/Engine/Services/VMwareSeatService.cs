@@ -37,6 +37,7 @@ public sealed record VMwareVmxInspection(
     int MemoryMb,
     int VirtualCpus,
     bool IsLocked,
+    bool IsEncrypted,
     bool FullScreenAtPowerOn,
     bool AllowHid,
     IReadOnlyList<string> UsbAutoConnectRules);
@@ -130,7 +131,10 @@ public sealed partial class VMwareSeatService
             @"C:\APNSYSTEM\VMs",
             @"D:\VMs",
             @"G:\VMs",
-            @"G:\"
+            @"G:\",
+            @"H:\server",
+            @"H:\VMs",
+            @"H:\"
         };
 
         var found = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -164,6 +168,8 @@ public sealed partial class VMwareSeatService
             int vcpus = int.TryParse(doc.Get("numvcpus"), out int c) ? c : 1;
             bool fullScreen = string.Equals(doc.Get("gui.fullScreenAtPowerOn"), "TRUE", StringComparison.OrdinalIgnoreCase);
             bool allowHid = string.Equals(doc.Get("usb.generic.allowHID"), "TRUE", StringComparison.OrdinalIgnoreCase);
+            bool isEncrypted = !string.IsNullOrWhiteSpace(doc.Get("encryption.keySafe"))
+                            || string.Equals(doc.Get("encryption.data"), "TRUE", StringComparison.OrdinalIgnoreCase);
             var usbRules = all
                 .Where(kv => kv.Key.StartsWith("usb.autoConnect.device", StringComparison.OrdinalIgnoreCase))
                 .OrderBy(kv => kv.Key, StringComparer.OrdinalIgnoreCase)
@@ -177,6 +183,7 @@ public sealed partial class VMwareSeatService
                 MemoryMb: memMb,
                 VirtualCpus: vcpus,
                 IsLocked: VmxDocument.IsVmLocked(vmxPath),
+                IsEncrypted: isEncrypted,
                 FullScreenAtPowerOn: fullScreen,
                 AllowHid: allowHid,
                 UsbAutoConnectRules: usbRules);
@@ -249,7 +256,7 @@ public sealed partial class VMwareSeatService
         string? destDir = Path.GetDirectoryName(destinationVmxPath);
         if (!string.IsNullOrWhiteSpace(destDir)) Directory.CreateDirectory(destDir);
 
-        string args = $"-T ws clone \"{sourceVmxPath}\" \"{destinationVmxPath}\" linked -snapshot=\"{snapshotName}\" -cloneName=\"{cloneName}\"";
+        string args = $"-T ws {BuildAuthArgs()}clone \"{sourceVmxPath}\" \"{destinationVmxPath}\" linked -snapshot=\"{snapshotName}\" -cloneName=\"{cloneName}\"";
         return await RunVmrunAsync(vmrun, args, timeoutMs: 180000, ct).ConfigureAwait(false);
     }
 
@@ -447,12 +454,26 @@ public sealed partial class VMwareSeatService
         return true;
     }
 
+    private string? _vmPassword;
+
+    /// <summary>
+    /// Sets the optional in-memory VMware encryption password passed via `-vp` to vmrun.exe.
+    /// Never written to disk or audit logs.
+    /// </summary>
+    public void SetSessionPassword(string? password)
+    {
+        _vmPassword = string.IsNullOrEmpty(password) ? null : password;
+    }
+
+    private string BuildAuthArgs()
+        => _vmPassword is null ? string.Empty : $"-vp \"{_vmPassword.Replace("\"", "\\\"")}\" ";
+
     private async Task<VMwareActionResult> ExecuteForVmxAsync(string vmxPath, string subCommand, int timeoutMs, CancellationToken ct)
     {
         string? vmrun = FindVmrunPath();
         if (vmrun is null) return new VMwareActionResult(false, 2, string.Empty, "vmrun.exe not installed.");
         if (!File.Exists(vmxPath)) return new VMwareActionResult(false, 2, string.Empty, $"VMX file not found: {vmxPath}");
-        return await RunVmrunAsync(vmrun, $"-T ws {subCommand}", timeoutMs, ct).ConfigureAwait(false);
+        return await RunVmrunAsync(vmrun, $"-T ws {BuildAuthArgs()}{subCommand}", timeoutMs, ct).ConfigureAwait(false);
     }
 
     private static async Task<VMwareActionResult> RunVmrunAsync(string vmrunPath, string arguments, int timeoutMs, CancellationToken ct)
@@ -464,6 +485,7 @@ public sealed partial class VMwareSeatService
                 FileName = vmrunPath,
                 Arguments = arguments,
                 UseShellExecute = false,
+                RedirectStandardInput = true,
                 RedirectStandardOutput = true,
                 RedirectStandardError = true,
                 CreateNoWindow = true
@@ -474,6 +496,9 @@ public sealed partial class VMwareSeatService
             {
                 return new VMwareActionResult(false, -1, string.Empty, "Failed to spawn vmrun.exe.");
             }
+
+            // Close stdin immediately so encrypted VMs fail fast with a clear prompt error instead of hanging 60-180s
+            try { proc.StandardInput.Close(); } catch { }
 
             // Drain stdout & stderr concurrently to avoid buffer deadlocks on large vmrun output
             Task<string> outTask = proc.StandardOutput.ReadToEndAsync(ct);
@@ -489,11 +514,28 @@ public sealed partial class VMwareSeatService
             catch (OperationCanceledException)
             {
                 try { proc.Kill(entireProcessTree: true); } catch { }
-                return new VMwareActionResult(false, -2, string.Empty, $"vmrun timed out after {timeoutMs / 1000}s.");
+                return new VMwareActionResult(
+                    false,
+                    -2,
+                    string.Empty,
+                    $"vmrun timed out after {timeoutMs / 1000}s. If this VM is encrypted (Win 11 TPM), enter its VMware password in the 'VM Password' box.");
             }
 
             string stdout = (await outTask.ConfigureAwait(false)).Trim();
             string stderr = (await errTask.ConfigureAwait(false)).Trim();
+
+            if (proc.ExitCode != 0 &&
+                (stdout.Contains("password", StringComparison.OrdinalIgnoreCase) ||
+                 stderr.Contains("password", StringComparison.OrdinalIgnoreCase) ||
+                 stdout.Contains("encrypted", StringComparison.OrdinalIgnoreCase)))
+            {
+                string detail = string.IsNullOrEmpty(stderr) ? stdout : stderr;
+                return new VMwareActionResult(
+                    Ok: false,
+                    ExitCode: proc.ExitCode,
+                    Output: stdout,
+                    Error: $"Encrypted VM requires password in 'VM Password' box. ({detail})");
+            }
 
             return new VMwareActionResult(
                 Ok: proc.ExitCode == 0,

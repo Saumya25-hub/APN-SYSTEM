@@ -127,6 +127,14 @@ public partial class MainWindow : Window
         Close();
     }
 
+    private void VmPasswordBox_PasswordChanged(object sender, RoutedEventArgs e)
+    {
+        if (sender is System.Windows.Controls.PasswordBox pb)
+        {
+            _viewModel.EnginePanel.SetVmPassword(pb.Password);
+        }
+    }
+
     private void SmartStartButton_Click(object sender, RoutedEventArgs e)
     {
         if (_liveModeActive)
