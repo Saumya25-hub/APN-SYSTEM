@@ -485,6 +485,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     public RelayCommand StopAllSeatsCommand { get; }
     public RelayCommand LaunchSingleSeatCommand { get; }
     public RelayCommand StopSingleSeatCommand { get; }
+    public RelayCommand BindSeatUsbCommand { get; }
     public RelayCommand BrowseSeatVmxCommand { get; }
 
     public MainViewModel()
@@ -511,6 +512,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         StopAllSeatsCommand = new RelayCommand(_ => _ = StopAllSeatsAsync());
         LaunchSingleSeatCommand = new RelayCommand(p => { if (p is SeatViewModel seat) _ = LaunchSingleSeatAsync(seat); });
         StopSingleSeatCommand = new RelayCommand(p => { if (p is SeatViewModel seat) _ = StopSingleSeatAsync(seat); });
+        BindSeatUsbCommand = new RelayCommand(p => { if (p is SeatViewModel seat) BindUsbForSeat(seat); });
         BrowseSeatVmxCommand = new RelayCommand(p => { if (p is SeatViewModel seat) BrowseSeatVmx(seat); });
 
         LoadCollectionsFromConfig();
@@ -1022,6 +1024,64 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         SeatOrchestrationReport rep = await _vmwareLab.StopSingleVmSeatAsync(seat.Model, soft: true);
         if (rep.Ok) seat.IsRunningLive = false;
         StatusMessage = $"{seat.Name}: {rep.Message}";
+    }
+
+    private void BindUsbForSeat(SeatViewModel seat)
+    {
+        if (string.IsNullOrWhiteSpace(seat.VmwareVmxPath) || !File.Exists(seat.VmwareVmxPath))
+        {
+            StatusMessage = $"Assign a valid .vmx file to {seat.Name} first.";
+            return;
+        }
+
+        var logged = VMwareUsbLogParser.ReadLatestFromVmx(seat.VmwareVmxPath);
+        var summaries = _vmwareLab.Service.BuildUsbBindingsForSeat(seat.Model, Seats.Select(s => s.Model));
+        if (summaries.Count == 0)
+        {
+            StatusMessage = $"{seat.Name} has no USB VID:PID keyboard/mouse assigned yet. Use Identify first.";
+            return;
+        }
+
+        var lines = new List<string>();
+        var usbPairs = new List<(string VendorId, string ProductId)>();
+        foreach (var s in summaries)
+        {
+            var match = VMwareUsbLogParser.FindMatch(logged, s.VendorId, s.ProductId);
+            string display = match is not null
+                ? $"{match.Name} (vid:{s.VendorId.ToLower()} pid:{s.ProductId.ToLower()} path:{match.PortPath})"
+                : $"vid:{s.VendorId.ToLower()} pid:{s.ProductId.ToLower()}";
+            lines.Add($"• {s.DeviceKind}: {display}");
+            usbPairs.Add((s.VendorId, s.ProductId));
+        }
+
+        VMwareActionResult patch = _vmwareLab.Service.ApplySeatConfigurationToVmx(
+            seat.VmwareVmxPath,
+            $"APNSYSTEM - {seat.Name}",
+            usbPairs,
+            fullScreenAtPowerOn: true,
+            hardenForStudent: seat.Model.HardenVmForStudent);
+
+        if (patch.Ok)
+        {
+            StatusMessage = $"{seat.Name} USB auto-connect written to .vmx!";
+            MessageBox.Show(
+                $"{seat.Name} USB rules saved to:\n{seat.VmwareVmxPath}\n\n" +
+                string.Join("\n", lines),
+                "APNSYSTEM — USB Bound",
+                MessageBoxButton.OK,
+                MessageBoxImage.Information);
+        }
+        else
+        {
+            StatusMessage = $"{seat.Name}: VM locked/encrypted — use exact menu names shown.";
+            MessageBox.Show(
+                $"Could not write .vmx directly ({patch.Error}).\n\n" +
+                $"For encrypted/running Windows 11 VM, connect these EXACT entries in\nPlayer -> Removable Devices -> Connect (Disconnect from Host):\n\n" +
+                string.Join("\n", lines),
+                $"APNSYSTEM — {seat.Name} Exact USB Menu Names",
+                MessageBoxButton.OK,
+                MessageBoxImage.Information);
+        }
     }
 
     private async Task StopAllSeatsAsync()

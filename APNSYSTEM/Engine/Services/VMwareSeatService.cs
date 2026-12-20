@@ -431,6 +431,44 @@ public sealed partial class VMwareSeatService
         return true;
     }
 
+    /// <summary>
+    /// Safely removes a stale .vmx.lck folder ONLY when vmrun confirms the VM is NOT running
+    /// and no idle vmware-vmx process holds it. Prevents the annoying "Take Ownership" dialog.
+    /// </summary>
+    public async Task<bool> TryClearStaleLockAsync(string vmxPath, CancellationToken ct = default)
+    {
+        string lockDir = vmxPath + ".lck";
+        if (!Directory.Exists(lockDir) && !File.Exists(lockDir))
+        {
+            return false;
+        }
+
+        // Never delete a lock if any vmware-vmx process is running this VM
+        VMwareStatus status = await GetStatusAsync(ct).ConfigureAwait(false);
+        bool isRunning = status.RunningVmxPaths.Any(p => string.Equals(p, vmxPath, StringComparison.OrdinalIgnoreCase));
+        if (isRunning)
+        {
+            return false;
+        }
+
+        // Also skip if any vmware.exe GUI process is open (may actively hold the lock)
+        if (Process.GetProcessesByName("vmware").Length > 0)
+        {
+            return false;
+        }
+
+        try
+        {
+            if (Directory.Exists(lockDir)) Directory.Delete(lockDir, recursive: true);
+            else if (File.Exists(lockDir)) File.Delete(lockDir);
+            return true;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
     public async Task<VMwareActionResult> LaunchOnMonitorAsync(
         string vmxPath,
         MonitorBounds targetMonitor,
@@ -442,6 +480,7 @@ public sealed partial class VMwareSeatService
             return new VMwareActionResult(false, 2, string.Empty, $"VMX file not found: {vmxPath}");
         }
 
+        await TryClearStaleLockAsync(vmxPath, ct).ConfigureAwait(false);
         string displayName = InspectVmx(vmxPath)?.DisplayName ?? Path.GetFileNameWithoutExtension(vmxPath);
 
         // Prefer dedicated vmplayer.exe process per VM so two VMs with the same displayName
