@@ -1,0 +1,111 @@
+<Window x:Class="APNSYSTEM.Views.SeatWorkspaceWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="APNSYSTEM Seat Workspace"
+        WindowStyle="None"
+        ResizeMode="NoResize"
+        ShowInTaskbar="True"
+        Topmost="True"
+        Background="#0B1120"
+        Foreground="#F8FAFC"
+        FontFamily="Segoe UI"
+        Loaded="Window_Loaded">
+
+    <Grid x:Name="RootGrid">
+        <!-- Main Seat Content -->
+        <Grid Margin="28">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto"/>
+                <RowDefinition Height="Auto"/>
+                <RowDefinition Height="*"/>
+                <RowDefinition Height="Auto"/>
+            </Grid.RowDefinitions>
+
+            <!-- Top Header Bar -->
+            <Border x:Name="HeaderBorder" Grid.Row="0" Background="#1E293B" BorderBrush="#3B82F6" BorderThickness="2" CornerRadius="10" Padding="18,12" Margin="0,0,0,18">
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="Auto"/>
+                    </Grid.ColumnDefinitions>
+                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                        <Border x:Name="SeatBadge" Background="#2563EB" CornerRadius="8" Padding="14,6" Margin="0,0,14,0">
+                            <TextBlock x:Name="SeatTitleText" Text="SEAT 1" FontSize="18" FontWeight="Bold" Foreground="White"/>
+                        </Border>
+                        <StackPanel VerticalAlignment="Center">
+                            <TextBlock x:Name="StudentText" Text="stu1 — Student 1" FontSize="17" FontWeight="SemiBold" Foreground="#F8FAFC"/>
+                            <TextBlock x:Name="MonitorText" Text="\\.\DISPLAY1" FontSize="12" Foreground="#94A3B8"/>
+                        </StackPanel>
+                    </StackPanel>
+
+                    <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                        <Border Background="#0F172A" BorderBrush="#334155" BorderThickness="1" CornerRadius="6" Padding="12,6" Margin="0,0,10,0">
+                            <TextBlock x:Name="EventCounterText" Text="KB: 0  |  Mouse: 0" FontSize="12.5" FontWeight="SemiBold" Foreground="#4ADE80"/>
+                        </Border>
+                        <Border x:Name="ExitButtonHost" Background="#991B1B" BorderBrush="#EF4444" BorderThickness="1" CornerRadius="6" Padding="14,8" Cursor="Hand"
+                                MouseLeftButtonDown="ExitButton_MouseDown">
+                            <TextBlock Text="Exit Live Mode (F12)" FontSize="12.5" FontWeight="Bold" Foreground="White"/>
+                        </Border>
+                    </StackPanel>
+                </Grid>
+            </Border>
+
+            <!-- Virtual Cursor Action Buttons -->
+            <StackPanel Grid.Row="1" Orientation="Horizontal" Margin="0,0,0,16">
+                <Border x:Name="CounterBtn" Background="#1E293B" BorderBrush="#3B82F6" BorderThickness="2" CornerRadius="8" Padding="20,12" Margin="0,0,14,0">
+                    <TextBlock x:Name="CounterBtnText" Text="Click Me (+1): 0" FontSize="15" FontWeight="Bold" Foreground="#F8FAFC"/>
+                </Border>
+                <Border x:Name="TimestampBtn" Background="#1E293B" BorderBrush="#475569" BorderThickness="2" CornerRadius="8" Padding="20,12" Margin="0,0,14,0">
+                    <TextBlock Text="Insert Time" FontSize="15" FontWeight="SemiBold" Foreground="#E2E8F0"/>
+                </Border>
+                <Border x:Name="ClearBtn" Background="#1E293B" BorderBrush="#475569" BorderThickness="2" CornerRadius="8" Padding="20,12" Margin="0,0,14,0">
+                    <TextBlock Text="Clear Notes" FontSize="15" FontWeight="SemiBold" Foreground="#FCA5A5"/>
+                </Border>
+                <Border Background="#0F172A" BorderBrush="#334155" BorderThickness="1" CornerRadius="8" Padding="16,12" VerticalAlignment="Center">
+                    <TextBlock x:Name="LastActionText" Text="Move your assigned mouse &amp; type on your assigned keyboard!" FontSize="13" Foreground="#94A3B8"/>
+                </Border>
+            </StackPanel>
+
+            <!-- Independent Seat Editor Area -->
+            <Border x:Name="EditorBorder" Grid.Row="2" Background="#0F172A" BorderBrush="#334155" BorderThickness="2" CornerRadius="10" Padding="18">
+                <DockPanel>
+                    <TextBlock DockPanel.Dock="Top" Text="INDEPENDENT SEAT TYPING PAD (Only your seat's physical keyboard types here)"
+                               FontSize="11.5" FontWeight="Bold" Foreground="#94A3B8" Margin="0,0,0,10"/>
+                    <ScrollViewer VerticalScrollBarVisibility="Auto">
+                        <TextBlock x:Name="TypingPadText"
+                                   Text=""
+                                   FontFamily="Consolas"
+                                   FontSize="22"
+                                   Foreground="#F8FAFC"
+                                   TextWrapping="Wrap"/>
+                    </ScrollViewer>
+                </DockPanel>
+            </Border>
+
+            <!-- Footer -->
+            <Grid Grid.Row="3" Margin="0,12,0,0">
+                <TextBlock x:Name="DeviceIdsText" Text="KB: -  |  Mouse: -" FontSize="11" Foreground="#64748B" TextTrimming="CharacterEllipsis"/>
+                <TextBlock Text="Live Raw Input Router — Press F12 on ANY keyboard to exit immediately" FontSize="11.5" FontWeight="SemiBold" Foreground="#94A3B8" HorizontalAlignment="Right"/>
+            </Grid>
+        </Grid>
+
+        <!-- Virtual Colored Mouse Cursor Overlay -->
+        <Canvas x:Name="CursorCanvas" IsHitTestVisible="False">
+            <Path x:Name="VirtualCursor"
+                  Data="M 0,0 L 0,28 L 7,21 L 13,32 L 17,30 L 11,19 L 20,19 Z"
+                  Fill="#3B82F6"
+                  Stroke="White"
+                  StrokeThickness="2"
+                  Canvas.Left="240"
+                  Canvas.Top="240"/>
+            <Border x:Name="CursorTag"
+                    Background="#2563EB"
+                    CornerRadius="4"
+                    Padding="6,2"
+                    Canvas.Left="262"
+                    Canvas.Top="262">
+                <TextBlock x:Name="CursorTagText" Text="S1" FontSize="10" FontWeight="Bold" Foreground="White"/>
+            </Border>
+        </Canvas>
+    </Grid>
+</Window>

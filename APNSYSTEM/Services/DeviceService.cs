@@ -4,6 +4,14 @@ using APNSYSTEM.Models;
 
 namespace APNSYSTEM.Services;
 
+public sealed record MonitorBounds(
+    string DeviceName,
+    int Left,
+    int Top,
+    int Width,
+    int Height,
+    bool IsPrimary);
+
 public sealed class DeviceService
 {
     private const uint RimTypeMouse = 0;
@@ -51,6 +59,40 @@ public sealed class DeviceService
         EnumDisplayMonitors(IntPtr.Zero, IntPtr.Zero, Callback, IntPtr.Zero);
 
         return monitors
+            .OrderByDescending(m => m.IsPrimary)
+            .ThenBy(m => m.DeviceName, StringComparer.OrdinalIgnoreCase)
+            .ToList();
+    }
+
+    public IReadOnlyList<MonitorBounds> GetMonitorBounds()
+    {
+        var results = new List<MonitorBounds>();
+
+        bool Callback(IntPtr hMonitor, IntPtr hdcMonitor, ref Rect lprcMonitor, IntPtr dwData)
+        {
+            var info = new MonitorInfoEx
+            {
+                cbSize = Marshal.SizeOf<MonitorInfoEx>()
+            };
+
+            if (GetMonitorInfoW(hMonitor, ref info))
+            {
+                int width = info.rcMonitor.Right - info.rcMonitor.Left;
+                int height = info.rcMonitor.Bottom - info.rcMonitor.Top;
+                bool isPrimary = (info.dwFlags & MonitorInfoFPrimary) != 0;
+                string deviceName = string.IsNullOrWhiteSpace(info.szDevice)
+                    ? $"Monitor {results.Count + 1}"
+                    : info.szDevice;
+
+                results.Add(new MonitorBounds(deviceName, info.rcMonitor.Left, info.rcMonitor.Top, width, height, isPrimary));
+            }
+
+            return true;
+        }
+
+        EnumDisplayMonitors(IntPtr.Zero, IntPtr.Zero, Callback, IntPtr.Zero);
+
+        return results
             .OrderByDescending(m => m.IsPrimary)
             .ThenBy(m => m.DeviceName, StringComparer.OrdinalIgnoreCase)
             .ToList();

@@ -498,6 +498,7 @@
                     <TextBlock Text="{Binding StatusMessage}" FontSize="11.5" Foreground="#94A3B8" TextTrimming="CharacterEllipsis" Margin="0,2,0,0"/>
                 </StackPanel>
                 <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                    <Button Content="▶ Smart Start (Live Mode)" Style="{StaticResource PrimaryButton}" Click="SmartStartButton_Click" Margin="0,0,8,0"/>
                     <Button Content="Apply (Save Config)" Style="{StaticResource SuccessButton}" Command="{Binding ApplyCommand}" Margin="0,0,8,0"/>
                     <Button Content="Help" Style="{StaticResource DarkButton}" Click="HelpButton_Click" Margin="0,0,8,0"/>
                     <Button Content="Exit" Style="{StaticResource DarkButton}" Click="ExitButton_Click"/>
