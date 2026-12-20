@@ -127,6 +127,84 @@ public sealed class VMwareSeatService
         return RunVmrun(vmrun, $"-T ws suspend \"{vmxPath}\" soft");
     }
 
+    public VMwareActionResult CreateSnapshot(string vmxPath, string snapshotName = "CleanBaseline")
+    {
+        string? vmrun = FindVmrunPath();
+        if (vmrun is null)
+            return new VMwareActionResult(false, 2, string.Empty, "vmrun.exe not installed.");
+        if (!File.Exists(vmxPath))
+            return new VMwareActionResult(false, 2, string.Empty, $"VMX file not found: {vmxPath}");
+
+        return RunVmrun(vmrun, $"-T ws snapshot \"{vmxPath}\" \"{snapshotName}\"");
+    }
+
+    public VMwareActionResult RevertToSnapshot(string vmxPath, string snapshotName = "CleanBaseline")
+    {
+        string? vmrun = FindVmrunPath();
+        if (vmrun is null)
+            return new VMwareActionResult(false, 2, string.Empty, "vmrun.exe not installed.");
+        if (!File.Exists(vmxPath))
+            return new VMwareActionResult(false, 2, string.Empty, $"VMX file not found: {vmxPath}");
+
+        return RunVmrun(vmrun, $"-T ws revertToSnapshot \"{vmxPath}\" \"{snapshotName}\"");
+    }
+
+    public VMwareActionResult ListSnapshots(string vmxPath)
+    {
+        string? vmrun = FindVmrunPath();
+        if (vmrun is null)
+            return new VMwareActionResult(false, 2, string.Empty, "vmrun.exe not installed.");
+        if (!File.Exists(vmxPath))
+            return new VMwareActionResult(false, 2, string.Empty, $"VMX file not found: {vmxPath}");
+
+        return RunVmrun(vmrun, $"-T ws listSnapshots \"{vmxPath}\"");
+    }
+
+    /// <summary>
+    /// Safely backs up the .vmx file (.vmx.bak) and writes USB HID auto-connect rules
+    /// so assigned seat keyboard/mouse route exclusively into the seat VM (zero ghost cursor).
+    /// </summary>
+    public VMwareActionResult ApplyUsbAutoConnectRules(
+        string vmxPath,
+        IReadOnlyList<(string VendorId, string ProductId)> usbDevices,
+        bool fullScreenAtPowerOn = true)
+    {
+        if (!File.Exists(vmxPath))
+            return new VMwareActionResult(false, 2, string.Empty, $"VMX file not found: {vmxPath}");
+
+        try
+        {
+            string backupPath = vmxPath + ".bak";
+            File.Copy(vmxPath, backupPath, overwrite: true);
+
+            var lines = File.ReadAllLines(vmxPath)
+                .Where(l =>
+                    !l.TrimStart().StartsWith("usb.generic.allowHID", StringComparison.OrdinalIgnoreCase) &&
+                    !l.TrimStart().StartsWith("usb.autoConnect.device", StringComparison.OrdinalIgnoreCase) &&
+                    !l.TrimStart().StartsWith("gui.fullScreenAtPowerOn", StringComparison.OrdinalIgnoreCase))
+                .ToList();
+
+            lines.Add("usb.generic.allowHID = \"TRUE\"");
+            if (fullScreenAtPowerOn)
+            {
+                lines.Add("gui.fullScreenAtPowerOn = \"TRUE\"");
+            }
+
+            for (int i = 0; i < usbDevices.Count; i++)
+            {
+                var (vid, pid) = usbDevices[i];
+                lines.Add($"usb.autoConnect.device{i} = \"vid:{vid.ToLowerInvariant()} pid:{pid.ToLowerInvariant()}\"");
+            }
+
+            File.WriteAllLines(vmxPath, lines);
+            return new VMwareActionResult(true, 0, $"Updated {vmxPath} with {usbDevices.Count} USB auto-connect rule(s). Backup: {backupPath}", string.Empty);
+        }
+        catch (Exception ex)
+        {
+            return new VMwareActionResult(false, -1, string.Empty, ex.Message);
+        }
+    }
+
     public bool LaunchFullscreen(string vmxPath)
     {
         string? vmware = FindVmwareExePath();
