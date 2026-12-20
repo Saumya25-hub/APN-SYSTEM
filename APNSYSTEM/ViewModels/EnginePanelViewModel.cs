@@ -84,9 +84,11 @@ public sealed class EnginePanelViewModel : ObservableObject
     public bool HardenVmForStudent { get => _hardenVmForStudent; set => SetProperty(ref _hardenVmForStudent, value); }
     public bool VmAutoFullScreen { get => _vmAutoFullScreen; set => SetProperty(ref _vmAutoFullScreen, value); }
     public bool IsVmBusy { get => _isVmBusy; private set => SetProperty(ref _isVmBusy, value); }
+    public string? CurrentVmPassword { get; private set; }
 
     public void SetVmPassword(string? password)
     {
+        CurrentVmPassword = string.IsNullOrEmpty(password) ? null : password;
         _vmwareLab.Service.SetSessionPassword(password);
     }
 

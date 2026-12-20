@@ -2,6 +2,8 @@ using System.Collections.ObjectModel;
 using System.Diagnostics;
 using System.IO;
 using System.Windows;
+using APNSYSTEM.Engine.Services;
+using APNSYSTEM.Engine.VMware;
 using APNSYSTEM.Models;
 using APNSYSTEM.Services;
 
@@ -98,6 +100,58 @@ public sealed class SeatViewModel(SeatConfig model, Action onChanged) : Observab
     private bool _isKeyboardOnline = true;
     private bool _isMouseOnline = true;
     private string _assignedStudentLabel = "Unassigned";
+    private string? _keyboardFriendlyName;
+    private string? _mouseFriendlyName;
+    private bool _isRunningLive;
+
+    public static string[] AvailableSeatModes { get; } = ["Host", "VMware"];
+
+    public string SeatMode
+    {
+        get => string.IsNullOrWhiteSpace(Model.SeatMode) ? "Host" : Model.SeatMode;
+        set
+        {
+            if (Model.SeatMode != value)
+            {
+                Model.SeatMode = value;
+                OnPropertyChanged();
+                OnPropertyChanged(nameof(IsVmSeat));
+                OnPropertyChanged(nameof(IsHostSeat));
+                OnPropertyChanged(nameof(ModeBadge));
+                OnPropertyChanged(nameof(StatusLabel));
+                _onChanged();
+            }
+        }
+    }
+
+    public bool IsVmSeat => string.Equals(SeatMode, "VMware", StringComparison.OrdinalIgnoreCase);
+    public bool IsHostSeat => !IsVmSeat;
+    public string ModeBadge => IsVmSeat ? "VMWARE SEAT" : "HOST PC";
+
+    public string? VmwareVmxPath
+    {
+        get => Model.VmwareVmxPath;
+        set
+        {
+            if (Model.VmwareVmxPath != value)
+            {
+                Model.VmwareVmxPath = value;
+                OnPropertyChanged();
+                OnPropertyChanged(nameof(VmxShortName));
+                _onChanged();
+            }
+        }
+    }
+
+    public string VmxShortName => string.IsNullOrWhiteSpace(VmwareVmxPath)
+        ? "Select .vmx profile"
+        : $"{Path.GetFileName(VmwareVmxPath)} ({Path.GetPathRoot(VmwareVmxPath)?.TrimEnd('\\')})";
+
+    public bool IsRunningLive
+    {
+        get => _isRunningLive;
+        set { if (SetProperty(ref _isRunningLive, value)) OnPropertyChanged(nameof(StatusLabel)); }
+    }
 
     public int SeatNumber
     {
@@ -232,12 +286,20 @@ public sealed class SeatViewModel(SeatConfig model, Action onChanged) : Observab
         : "Drag a Monitor here";
 
     public string KeyboardSummary => HasKeyboard
-        ? $"{ShortenDeviceId(KeyboardDeviceId!)}{(!IsKeyboardOnline ? " [OFFLINE]" : "")}"
+        ? $"{(_keyboardFriendlyName ?? ShortenDeviceId(KeyboardDeviceId!))}{(!IsKeyboardOnline ? " [OFFLINE]" : "")}"
         : "Drag or Identify Keyboard";
 
     public string MouseSummary => HasMouse
-        ? $"{ShortenDeviceId(MouseDeviceId!)}{(!IsMouseOnline ? " [OFFLINE]" : "")}"
+        ? $"{(_mouseFriendlyName ?? ShortenDeviceId(MouseDeviceId!))}{(!IsMouseOnline ? " [OFFLINE]" : "")}"
         : "Drag or Identify Mouse";
+
+    public void SetFriendlyNames(string? kbFriendly, string? mouFriendly)
+    {
+        _keyboardFriendlyName = kbFriendly;
+        _mouseFriendlyName = mouFriendly;
+        OnPropertyChanged(nameof(KeyboardSummary));
+        OnPropertyChanged(nameof(MouseSummary));
+    }
 
     public bool IsReady => IsEnabled && HasMonitor && HasKeyboard && HasMouse && IsMonitorOnline && IsKeyboardOnline && IsMouseOnline;
 
@@ -245,6 +307,7 @@ public sealed class SeatViewModel(SeatConfig model, Action onChanged) : Observab
     {
         get
         {
+            if (IsRunningLive) return "Running";
             if (!IsEnabled) return "Disabled";
             if (!HasMonitor && !HasKeyboard && !HasMouse) return "Empty";
             if (!HasMonitor) return "No Monitor Set";
@@ -281,6 +344,8 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     private readonly CapacityCalculator _capacityCalculator = new();
     private readonly ConfigService _configService = new();
     private readonly RawInputListenerService _rawInputListener = new();
+    private readonly VMwareUsbFriendlyResolver _usbResolver = new();
+    private readonly VMwareLabOrchestrator _vmwareLab = new();
 
     private AppConfig _config;
     private SystemSpecs? _specs;
@@ -303,6 +368,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     public ObservableCollection<SpareDeviceItem> SpareMice { get; } = [];
     public ObservableCollection<SeatViewModel> Seats { get; } = [];
     public ObservableCollection<StudentViewModel> Students { get; } = [];
+    public ObservableCollection<string> AvailableVmxFiles { get; } = [];
     public EnginePanelViewModel EnginePanel { get; } = new();
 
     public string ConfigFilePath => _configService.ConfigFilePath;
@@ -415,6 +481,9 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     public RelayCommand AddStudentCommand { get; }
     public RelayCommand RemoveStudentCommand { get; }
     public RelayCommand OpenConfigFolderCommand { get; }
+    public RelayCommand LaunchAllSeatsCommand { get; }
+    public RelayCommand StopAllSeatsCommand { get; }
+    public RelayCommand BrowseSeatVmxCommand { get; }
 
     public MainViewModel()
     {
@@ -436,6 +505,9 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         AddStudentCommand = new RelayCommand(_ => AddStudent());
         RemoveStudentCommand = new RelayCommand(_ => RemoveSelectedStudent());
         OpenConfigFolderCommand = new RelayCommand(_ => OpenConfigFolder());
+        LaunchAllSeatsCommand = new RelayCommand(_ => _ = LaunchAllSeatsAsync());
+        StopAllSeatsCommand = new RelayCommand(_ => _ = StopAllSeatsAsync());
+        BrowseSeatVmxCommand = new RelayCommand(p => { if (p is SeatViewModel seat) BrowseSeatVmx(seat); });
 
         LoadCollectionsFromConfig();
         EnginePanel.AttachSeatConfigProvider(() => Seats.Select(s => s.Model).ToList());
@@ -456,8 +528,9 @@ public sealed class MainViewModel : ObservableObject, IDisposable
             (_allKeyboards, _allMice) = _deviceService.GetRawInputDevices();
 
             RebuildSpareListsAndOnlineState();
+            RefreshAvailableVmxFiles();
             RecalculateCapacity();
-            StatusMessage = $"Hardware scan OK ({_allMonitors.Count} mon, {_allKeyboards.Count} kb, {_allMice.Count} mouse) at {DateTime.Now:HH:mm:ss}.";
+            StatusMessage = $"Hardware scan OK ({_allMonitors.Count} mon, {_allKeyboards.Count} kb, {_allMice.Count} mouse, {AvailableVmxFiles.Count} VMX) at {DateTime.Now:HH:mm:ss}.";
         }
         catch (Exception ex)
         {
@@ -795,11 +868,12 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         SpareKeyboards.Clear();
         foreach (RawInputDeviceItem kb in _allKeyboards.Where(k => !assignedKeyboards.Contains(k.DeviceName)))
         {
+            string friendly = _usbResolver.ResolveDisplayName(kb.DeviceName, $"Keyboard #{kb.Index}");
             SpareKeyboards.Add(new SpareDeviceItem
             {
                 Kind = DeviceKind.Keyboard,
                 Id = kb.DeviceName,
-                Title = $"Keyboard #{kb.Index}",
+                Title = friendly,
                 Subtitle = SeatViewModel.ShortenDeviceId(kb.DeviceName)
             });
         }
@@ -807,17 +881,21 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         SpareMice.Clear();
         foreach (RawInputDeviceItem mou in _allMice.Where(m => !assignedMice.Contains(m.DeviceName)))
         {
+            string friendly = _usbResolver.ResolveDisplayName(mou.DeviceName, $"Mouse #{mou.Index}");
             SpareMice.Add(new SpareDeviceItem
             {
                 Kind = DeviceKind.Mouse,
                 Id = mou.DeviceName,
-                Title = $"Mouse #{mou.Index}",
+                Title = friendly,
                 Subtitle = SeatViewModel.ShortenDeviceId(mou.DeviceName)
             });
         }
 
         foreach (SeatViewModel seat in Seats)
         {
+            string? kbName = seat.HasKeyboard ? _usbResolver.ResolveDisplayName(seat.KeyboardDeviceId, "Keyboard") : null;
+            string? mouName = seat.HasMouse ? _usbResolver.ResolveDisplayName(seat.MouseDeviceId, "Mouse") : null;
+            seat.SetFriendlyNames(kbName, mouName);
             seat.RefreshOnlineFlags(onlineMonitors, onlineKeyboards, onlineMice);
         }
 
@@ -835,6 +913,103 @@ public sealed class MainViewModel : ObservableObject, IDisposable
                 ? label
                 : "Unassigned";
         }
+    }
+
+    private void RefreshAvailableVmxFiles()
+    {
+        try
+        {
+            var found = _vmwareLab.Service.DiscoverLocalVmxFiles();
+            AvailableVmxFiles.Clear();
+            foreach (string path in found)
+            {
+                AvailableVmxFiles.Add(path);
+            }
+        }
+        catch { }
+    }
+
+    private void BrowseSeatVmx(SeatViewModel seat)
+    {
+        var dialog = new Microsoft.Win32.OpenFileDialog
+        {
+            Title = $"Select VMware VM (.vmx) for {seat.Name}",
+            Filter = "VMware Virtual Machine (*.vmx)|*.vmx|All Files (*.*)|*.*",
+            CheckFileExists = true
+        };
+
+        if (dialog.ShowDialog() == true)
+        {
+            seat.SeatMode = "VMware";
+            seat.VmwareVmxPath = dialog.FileName;
+            if (!AvailableVmxFiles.Contains(dialog.FileName))
+                AvailableVmxFiles.Insert(0, dialog.FileName);
+            StatusMessage = $"{seat.Name} bound to VM: {Path.GetFileName(dialog.FileName)}";
+        }
+    }
+
+    private async Task LaunchAllSeatsAsync()
+    {
+        SaveConfig();
+
+        var vmSeats = Seats.Where(s => s.IsEnabled && s.IsVmSeat && !string.IsNullOrWhiteSpace(s.VmwareVmxPath)).ToList();
+        if (vmSeats.Count == 0)
+        {
+            MessageBox.Show(
+                "No VMware seats configured yet!\n\nOn Seat 2 (and Seat 3):\n1. Switch Mode to 'VMware'\n2. Pick a .vmx file (e.g. G:\\server2\\Windows 11 x64.vmx)\n3. Click 'LAUNCH ALL SEATS' again.",
+                "APNSYSTEM — Launch All Seats",
+                MessageBoxButton.OK,
+                MessageBoxImage.Information);
+            return;
+        }
+
+        // Share in-memory VM password (never saved to disk)
+        _vmwareLab.Service.SetSessionPassword(EnginePanel.CurrentVmPassword);
+
+        StatusMessage = $"Launching {vmSeats.Count} VMware seat(s) onto their assigned monitors...";
+        IReadOnlyList<SeatOrchestrationReport> reports = await _vmwareLab.StartAllVmSeatsAsync(vmSeats.Select(s => s.Model).ToList());
+
+        int okCount = 0;
+        var summaryLines = new List<string>();
+        foreach (SeatOrchestrationReport rep in reports)
+        {
+            SeatViewModel? vm = Seats.FirstOrDefault(s => s.SeatNumber == rep.SeatNumber);
+            if (vm is not null) vm.IsRunningLive = rep.Ok;
+            if (rep.Ok) okCount++;
+            summaryLines.Add($"• {rep.SeatName}: {(rep.Ok ? "READY" : "WARN")} — {rep.Message}");
+        }
+
+        StatusMessage = $"Launch complete: {okCount}/{reports.Count} VMware seat(s) running on assigned monitors.";
+        if (okCount < reports.Count)
+        {
+            MessageBox.Show(
+                string.Join("\n", summaryLines) + "\n\nTip: If a VM is TPM-encrypted, enter its VM Password in the Engine tab.",
+                "APNSYSTEM — Seat Launch Report",
+                MessageBoxButton.OK,
+                MessageBoxImage.Information);
+        }
+    }
+
+    private async Task StopAllSeatsAsync()
+    {
+        var vmSeats = Seats.Where(s => s.IsVmSeat && !string.IsNullOrWhiteSpace(s.VmwareVmxPath)).ToList();
+        if (vmSeats.Count == 0)
+        {
+            StatusMessage = "No VMware seats assigned to stop.";
+            return;
+        }
+
+        _vmwareLab.Service.SetSessionPassword(EnginePanel.CurrentVmPassword);
+        StatusMessage = $"Stopping {vmSeats.Count} VMware seat(s) gracefully...";
+        var reports = await _vmwareLab.StopAllVmSeatsAsync(vmSeats.Select(s => s.Model).ToList(), soft: true);
+
+        foreach (SeatOrchestrationReport rep in reports)
+        {
+            SeatViewModel? vm = Seats.FirstOrDefault(s => s.SeatNumber == rep.SeatNumber);
+            if (vm is not null && rep.Ok) vm.IsRunningLive = false;
+        }
+
+        StatusMessage = $"Stopped {reports.Count(r => r.Ok)}/{reports.Count} VMware seat(s).";
     }
 
     private void RecalculateCapacity()

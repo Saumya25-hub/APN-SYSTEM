@@ -128,17 +128,27 @@ public sealed partial class VMwareSeatService
         var roots = new List<string>
         {
             Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "Virtual Machines"),
-            @"C:\APNSYSTEM\VMs",
-            @"D:\VMs",
-            @"G:\VMs",
-            @"G:\",
-            @"H:\server",
-            @"H:\VMs",
-            @"H:\"
+            @"C:\APNSYSTEM\VMs"
         };
 
+        // Auto-scan EVERY ready fixed drive (C:, D:, G:, H:, etc.) so VMs on separate disks are always found
+        try
+        {
+            foreach (DriveInfo drive in DriveInfo.GetDrives())
+            {
+                if (drive.DriveType == DriveType.Fixed && drive.IsReady)
+                {
+                    roots.Add(drive.RootDirectory.FullName);
+                }
+            }
+        }
+        catch
+        {
+            // Ignore drive enumeration faults
+        }
+
         var found = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        foreach (string root in roots)
+        foreach (string root in roots.Distinct(StringComparer.OrdinalIgnoreCase))
         {
             if (!Directory.Exists(root)) continue;
             try

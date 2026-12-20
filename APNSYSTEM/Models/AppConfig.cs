@@ -32,6 +32,7 @@ public sealed class SeatConfig
     public string? AssignedStudentId { get; set; }
 
     // Phase V1-V4 — Optional VMware Workstation seat binding (backward-compatible)
+    public string SeatMode { get; set; } = "Host"; // "Host" or "VMware"
     public string? VmwareVmxPath { get; set; }
     public string BaselineSnapshotName { get; set; } = "CleanBaseline";
     public bool UsbPassthroughEnabled { get; set; } = true;

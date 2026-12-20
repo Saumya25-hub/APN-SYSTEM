@@ -1,0 +1,87 @@
+<UserControl x:Class="APNSYSTEM.Views.Ps4WaveBackground"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             IsHitTestVisible="False"
+             ClipToBounds="True"
+             Loaded="Control_Loaded"
+             Unloaded="Control_Unloaded"
+             SizeChanged="Control_SizeChanged">
+
+    <Grid>
+        <!-- Deep PS4 midnight ocean gradient -->
+        <Rectangle>
+            <Rectangle.Fill>
+                <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
+                    <GradientStop Color="#020817" Offset="0.0"/>
+                    <GradientStop Color="#06142C" Offset="0.45"/>
+                    <GradientStop Color="#0A2348" Offset="0.82"/>
+                    <GradientStop Color="#041024" Offset="1.0"/>
+                </LinearGradientBrush>
+            </Rectangle.Fill>
+        </Rectangle>
+
+        <!-- Soft ambient top-left glow -->
+        <Ellipse Width="780" Height="560"
+                 HorizontalAlignment="Left"
+                 VerticalAlignment="Top"
+                 Margin="-220,-180,0,0"
+                 Opacity="0.28">
+            <Ellipse.Fill>
+                <RadialGradientBrush>
+                    <GradientStop Color="#2563EB" Offset="0.0"/>
+                    <GradientStop Color="#002563EB" Offset="1.0"/>
+                </RadialGradientBrush>
+            </Ellipse.Fill>
+        </Ellipse>
+
+        <!-- Soft ambient bottom-right cyan glow -->
+        <Ellipse Width="680" Height="520"
+                 HorizontalAlignment="Right"
+                 VerticalAlignment="Bottom"
+                 Margin="0,0,-160,-140"
+                 Opacity="0.22">
+            <Ellipse.Fill>
+                <RadialGradientBrush>
+                    <GradientStop Color="#0EA5E9" Offset="0.0"/>
+                    <GradientStop Color="#000EA5E9" Offset="1.0"/>
+                </RadialGradientBrush>
+            </Ellipse.Fill>
+        </Ellipse>
+
+        <!-- Animated silky wave ribbons -->
+        <Canvas x:Name="WaveCanvas" Opacity="0.92">
+            <!-- Back slow wave -->
+            <Path x:Name="WaveBack">
+                <Path.Fill>
+                    <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
+                        <GradientStop Color="#1F1D4ED8" Offset="0.0"/>
+                        <GradientStop Color="#2D0EA5E9" Offset="0.5"/>
+                        <GradientStop Color="#141E3A8A" Offset="1.0"/>
+                    </LinearGradientBrush>
+                </Path.Fill>
+            </Path>
+
+            <!-- Middle translucent silk ribbon -->
+            <Path x:Name="WaveMid" Stroke="#2A60A5FA" StrokeThickness="1.2">
+                <Path.Fill>
+                    <LinearGradientBrush StartPoint="0,0" EndPoint="1,0.6">
+                        <GradientStop Color="#183B82F6" Offset="0.0"/>
+                        <GradientStop Color="#300284C7" Offset="0.55"/>
+                        <GradientStop Color="#101E40AF" Offset="1.0"/>
+                    </LinearGradientBrush>
+                </Path.Fill>
+            </Path>
+
+            <!-- Foreground soft shimmer crest -->
+            <Path x:Name="WaveFront" Stroke="#387DD3FC" StrokeThickness="1.0">
+                <Path.Fill>
+                    <LinearGradientBrush StartPoint="0,0" EndPoint="1,0.2">
+                        <GradientStop Color="#1238BDF8" Offset="0.0"/>
+                        <GradientStop Color="#240369A1" Offset="0.6"/>
+                        <GradientStop Color="#080C4A6E" Offset="1.0"/>
+                    </LinearGradientBrush>
+                </Path.Fill>
+            </Path>
+        </Canvas>
+    </Grid>
+</UserControl>
