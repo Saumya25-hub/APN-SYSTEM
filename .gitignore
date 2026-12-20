@@ -13,6 +13,7 @@ obj/
 report.json
 engine-scan.json
 engine-ping.json
+e6-verification-report.json
 consent.json
 engine-audit.log
 config/

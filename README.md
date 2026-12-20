@@ -26,7 +26,7 @@ A Windows 10 & Windows 11 multiseat control panel and engine built on **C# / .NE
 | **E3** | Display Topology Engine (CCD `SetDisplayConfig` + `SDC_VALIDATE` + 15s auto-revert) | **Done** |
 | **E4** | Input Routing Backend (Hyper-V USB / Raw Input managed router / optional EV-signed KMDF) | **Done** |
 | **E5** | Student Lock, NTFS ACL Isolation & Safe-Mode / Emergency Restore | **Done** |
-| **E6** | Windows 10/11 & Server Compatibility Matrix (7-day soak test) | **Next** |
+| **E6** | Windows 10/11 & Server Compatibility Matrix & Automated E2E Verification Harness | **Ready (Baseline Verified)** |
 
 ---
 
@@ -59,8 +59,11 @@ dotnet build APNSYSTEM.slnx -c Debug
 # Run Phase E0 read-only OS/NT/WTS/CCD/SCM deep scan (exports engine-scan.json)
 .\APNSYSTEM\bin\Debug\net10.0-windows\APNSYSTEM.exe --engine-scan
 
-# Check explicit consent gate status (exit 0 = granted, exit 2 = not granted)
-.\APNSYSTEM\bin\Debug\net10.0-windows\APNSYSTEM.exe --engine-consent-status
+# Run Phase E6 full automated E0-E5 verification harness (target: 3 physical seats)
+powershell -ExecutionPolicy Bypass -File .\scripts\verify-engine-e6.ps1 -TargetSeats 3
+
+# Emergency standalone recovery (works even if UI/service is crashed)
+powershell -ExecutionPolicy Bypass -File .\scripts\emergency-restore.ps1
 ```
 
 ---
