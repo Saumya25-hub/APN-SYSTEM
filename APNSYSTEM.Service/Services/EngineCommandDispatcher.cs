@@ -13,6 +13,7 @@ public sealed class EngineCommandDispatcher
     private readonly AuditLogger _auditLogger;
     private readonly SessionProcessOrchestrator _orchestrator;
     private readonly DisplayTopologyEngine _displayEngine;
+    private readonly InputRoutingEngine _inputEngine;
     private readonly bool _runningAsService;
     private readonly string _pipeSecurityMode;
     private readonly DateTimeOffset _startedAt = DateTimeOffset.Now;
@@ -24,6 +25,7 @@ public sealed class EngineCommandDispatcher
         AuditLogger auditLogger,
         SessionProcessOrchestrator orchestrator,
         DisplayTopologyEngine displayEngine,
+        InputRoutingEngine inputEngine,
         bool runningAsService,
         string pipeSecurityMode)
     {
@@ -31,6 +33,7 @@ public sealed class EngineCommandDispatcher
         _auditLogger = auditLogger;
         _orchestrator = orchestrator;
         _displayEngine = displayEngine;
+        _inputEngine = inputEngine;
         _runningAsService = runningAsService;
         _pipeSecurityMode = pipeSecurityMode;
     }
@@ -64,6 +67,10 @@ public sealed class EngineCommandDispatcher
                 IpcCommands.ApplyDisplayTopology => HandleApplyDisplayTopology(request, callerIdentity),
                 IpcCommands.ConfirmDisplayChange => HandleConfirmDisplayChange(request.RequestId, callerIdentity),
                 IpcCommands.RevertDisplayChange => HandleRevertDisplayChange(request.RequestId, callerIdentity),
+                IpcCommands.GetInputTopology => HandleGetInputTopology(request.RequestId, callerIdentity),
+                IpcCommands.BindSeatInput => HandleBindSeatInput(request, callerIdentity),
+                IpcCommands.UnbindSeatInput => HandleUnbindSeatInput(request, callerIdentity),
+                IpcCommands.GetHyperVUsbSpec => HandleGetHyperVUsbSpec(request.RequestId, callerIdentity),
                 _ => HandleUnknown(request, callerIdentity)
             };
         }
@@ -307,5 +314,61 @@ public sealed class EngineCommandDispatcher
         return reverted
             ? IpcResponse.Success(requestId, new { reverted, message })
             : IpcResponse.Failure(requestId, err == 0 ? "NO_SNAPSHOT" : $"CCD_{err}", message);
+    }
+
+    private IpcResponse HandleGetInputTopology(string requestId, string caller)
+    {
+        InputTopologyResponse topo = _inputEngine.GetTopology();
+        _auditLogger.Write("INFO", "IPC_GET_INPUT_TOPOLOGY", caller, $"kb={topo.KeyboardCount} mouse={topo.MouseCount}");
+        return IpcResponse.Success(requestId, topo);
+    }
+
+    private IpcResponse HandleBindSeatInput(IpcRequest request, string caller)
+    {
+        if (!_engineHost.ConsentService.IsConsentValid())
+        {
+            _auditLogger.Write("SECURITY", "INPUT_BLOCKED_NO_CONSENT", caller, "Blocked bind_seat_input: consent not granted.");
+            return IpcResponse.Failure(request.RequestId, "CONSENT_REQUIRED", "Explicit user consent must be granted before binding seat inputs.");
+        }
+
+        if (request.Payload is null)
+        {
+            return IpcResponse.Failure(request.RequestId, "MISSING_PAYLOAD", "BindSeatInputRequest payload is required.");
+        }
+
+        BindSeatInputRequest? req = request.Payload.Value.Deserialize<BindSeatInputRequest>(IpcProtocol.JsonOptions);
+        if (req is null)
+        {
+            return IpcResponse.Failure(request.RequestId, "INVALID_PAYLOAD", "Could not parse BindSeatInputRequest.");
+        }
+
+        var (ok, errorCode, message) = _inputEngine.BindSeatInput(req, caller);
+        return ok
+            ? IpcResponse.Success(request.RequestId, new { bound = true, seatNumber = req.SeatNumber, message })
+            : IpcResponse.Failure(request.RequestId, errorCode, message);
+    }
+
+    private IpcResponse HandleUnbindSeatInput(IpcRequest request, string caller)
+    {
+        if (request.Payload is null)
+        {
+            return IpcResponse.Failure(request.RequestId, "MISSING_PAYLOAD", "UnbindSeatInputRequest payload is required.");
+        }
+
+        UnbindSeatInputRequest? req = request.Payload.Value.Deserialize<UnbindSeatInputRequest>(IpcProtocol.JsonOptions);
+        if (req is null || req.SeatNumber <= 0)
+        {
+            return IpcResponse.Failure(request.RequestId, "INVALID_PAYLOAD", "Valid seatNumber is required.");
+        }
+
+        bool unbound = _inputEngine.UnbindSeatInput(req.SeatNumber, caller);
+        return IpcResponse.Success(request.RequestId, new { seatNumber = req.SeatNumber, unbound });
+    }
+
+    private IpcResponse HandleGetHyperVUsbSpec(string requestId, string caller)
+    {
+        HyperVUsbBindingSpecResponse spec = _inputEngine.BuildHyperVUsbBindingSpec();
+        _auditLogger.Write("INFO", "IPC_GET_HYPERV_USB_SPEC", caller, $"seats={spec.SeatSpecs.Count}");
+        return IpcResponse.Success(requestId, spec);
     }
 }

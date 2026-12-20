@@ -105,6 +105,12 @@ public static class IpcCommands
     public const string ApplyDisplayTopology = "apply_display_topology";
     public const string ConfirmDisplayChange = "confirm_display_change";
     public const string RevertDisplayChange = "revert_display_change";
+
+    // Phase E4 — Input Routing Backend
+    public const string GetInputTopology = "get_input_topology";
+    public const string BindSeatInput = "bind_seat_input";
+    public const string UnbindSeatInput = "unbind_seat_input";
+    public const string GetHyperVUsbSpec = "get_hyperv_usb_spec";
 }
 
 public sealed record IpcRequest(
@@ -230,6 +236,51 @@ public sealed record DisplayApplyResponse(
     DateTimeOffset? RevertDeadline,
     int Win32Error,
     string Message);
+
+public sealed record InputDeviceDescriptorDto(
+    string DeviceType,
+    string DeviceId,
+    string? VendorId,
+    string? ProductId,
+    int? AssignedSeatNumber);
+
+public sealed record SeatInputBindingDto(
+    int SeatNumber,
+    string? KeyboardDeviceId,
+    string? MouseDeviceId,
+    bool KeyboardOnline,
+    bool MouseOnline,
+    string Status,
+    long KeyboardEventsRouted,
+    long MouseEventsRouted);
+
+public sealed record InputTopologyResponse(
+    DateTimeOffset CapturedAt,
+    int KeyboardCount,
+    int MouseCount,
+    IReadOnlyList<InputDeviceDescriptorDto> Keyboards,
+    IReadOnlyList<InputDeviceDescriptorDto> Mice,
+    IReadOnlyList<SeatInputBindingDto> SeatBindings);
+
+public sealed record BindSeatInputRequest(
+    int SeatNumber,
+    string? KeyboardDeviceId = null,
+    string? MouseDeviceId = null);
+
+public sealed record UnbindSeatInputRequest(int SeatNumber);
+
+public sealed record HyperVUsbSeatSpecDto(
+    int SeatNumber,
+    string? KeyboardVidPid,
+    string? MouseVidPid,
+    string RecommendedTransport,
+    string Notes);
+
+public sealed record HyperVUsbBindingSpecResponse(
+    DateTimeOffset GeneratedAt,
+    string IsolationArchitectureNote,
+    bool KernelFilterRequiredForSingleOs,
+    IReadOnlyList<HyperVUsbSeatSpecDto> SeatSpecs);
 
 public sealed class EngineIpcClient(string pipeName = IpcProtocol.PipeName)
 {
