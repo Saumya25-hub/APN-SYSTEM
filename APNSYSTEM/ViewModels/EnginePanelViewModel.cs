@@ -37,6 +37,8 @@ public sealed class EnginePanelViewModel : ObservableObject
     private string _hyperVState = "-";
     private string _safeBypassState = "-";
     private string _lastActionMessage = "Ready.";
+    private bool _hasAsterConflict;
+    private string _asterConflictText = string.Empty;
     private string _vmwareStatus = "Checking VMware Workstation...";
     private string _seat2VmxPath = string.Empty;
     private string _vmxInspectionSummary = "Select or discover a .vmx file to inspect RAM, vCPU, lock state, and USB rules.";
@@ -63,6 +65,8 @@ public sealed class EnginePanelViewModel : ObservableObject
     public string HyperVState { get => _hyperVState; private set => SetProperty(ref _hyperVState, value); }
     public string SafeBypassState { get => _safeBypassState; private set => SetProperty(ref _safeBypassState, value); }
     public string LastActionMessage { get => _lastActionMessage; private set => SetProperty(ref _lastActionMessage, value); }
+    public bool HasAsterConflict { get => _hasAsterConflict; private set => SetProperty(ref _hasAsterConflict, value); }
+    public string AsterConflictText { get => _asterConflictText; private set => SetProperty(ref _asterConflictText, value); }
     public string VMwareStatus { get => _vmwareStatus; private set => SetProperty(ref _vmwareStatus, value); }
     public string Seat2VmxPath
     {
@@ -162,6 +166,15 @@ public sealed class EnginePanelViewModel : ObservableObject
             HyperVState = $"Hypervisor: {cap.HypervisorPresent} | VT-x/SVM: {cap.VirtualizationFirmwareEnabled} | vmms: {vmms?.Status ?? "NotInstalled"}";
             RecommendedBackend = bundle.Verdict.RecommendedBackend.ToString();
             BackendSummary = bundle.Verdict.Summary;
+
+            bool asterActive = cap.Services.Any(s =>
+                (s.Name.Equals("MUTENX_SERVICE", StringComparison.OrdinalIgnoreCase) ||
+                 s.Name.Equals("MUTESV_SERVICE", StringComparison.OrdinalIgnoreCase)) &&
+                s.Status.Equals("Running", StringComparison.OrdinalIgnoreCase));
+            HasAsterConflict = asterActive;
+            AsterConflictText = asterActive
+                ? "CONFLICT: ASTER driver (mutenx.sys) is RUNNING and masking your real USB keyboards/mice as #MUTENX_DEVICE#0000! Open ASTER -> 'Disable the ASTER services' -> Restart PC, then retry."
+                : string.Empty;
 
             Warnings.Clear();
             foreach (string w in bundle.Verdict.Warnings) Warnings.Add(w);
@@ -516,6 +529,18 @@ public sealed class EnginePanelViewModel : ObservableObject
 
     private void ApplySeat2UsbAndHardening()
     {
+        if (HasAsterConflict)
+        {
+            MessageBox.Show(
+                "ASTER kernel driver (mutenx.sys) is currently RUNNING and hiding your real USB keyboard/mouse VID:PID as #MUTENX_DEVICE#0000.\n\n" +
+                "Fix:\n1. Open ASTER -> General settings -> 'Disable the ASTER services'\n2. Restart your PC\n3. Re-run Identify for Seat 2 Keyboard & Mouse.",
+                "APNSYSTEM — ASTER Conflict Detected",
+                MessageBoxButton.OK,
+                MessageBoxImage.Warning);
+            LastActionMessage = "Blocked: Disable ASTER services & reboot so real USB VID:PID devices appear.";
+            return;
+        }
+
         if (string.IsNullOrWhiteSpace(Seat2VmxPath) || !File.Exists(Seat2VmxPath))
         {
             LastActionMessage = "Select a valid .vmx file first.";
@@ -543,6 +568,18 @@ public sealed class EnginePanelViewModel : ObservableObject
             }
 
             usbPairs.AddRange(summaries.Select(s => (s.VendorId, s.ProductId)));
+        }
+
+        if (usbPairs.Count == 0)
+        {
+            MessageBox.Show(
+                "Seat 2 has no valid USB VID:PID Keyboard/Mouse assigned yet.\n" +
+                "Go to Seats tab -> click 'Identify' on Seat 2 Keyboard & Mouse first.",
+                "APNSYSTEM — No USB Devices Assigned",
+                MessageBoxButton.OK,
+                MessageBoxImage.Information);
+            LastActionMessage = "No USB VID:PID devices assigned to Seat 2.";
+            return;
         }
 
         VMwareActionResult res = _vmwareLab.Service.ApplySeatConfigurationToVmx(

@@ -37,7 +37,9 @@ public sealed class OsCapabilityScanner
         "Wms",
         "vmms",
         "HvHost",
-        "Audiosrv"
+        "Audiosrv",
+        "MUTENX_SERVICE",
+        "MUTESV_SERVICE"
     ];
 
     private static readonly string[] InspectedBinaries =

@@ -194,22 +194,32 @@
             </Grid>
         </Border>
 
-        <!-- Live Identify Banner -->
-        <Border Grid.Row="1"
-                Background="#1E3A8A"
-                BorderBrush="#3B82F6"
-                BorderThickness="0,0,0,1"
-                Padding="18,9"
-                Visibility="{Binding IsIdentifying, Converter={StaticResource BoolToVis}}">
-            <Grid>
-                <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="*"/>
-                    <ColumnDefinition Width="Auto"/>
-                </Grid.ColumnDefinitions>
-                <TextBlock Text="{Binding IdentifyBannerText}" FontSize="13" FontWeight="SemiBold" Foreground="#EFF6FF" VerticalAlignment="Center"/>
-                <Button Grid.Column="1" Content="Cancel (Esc)" Style="{StaticResource DarkButton}" Command="{Binding CancelIdentifyCommand}"/>
-            </Grid>
-        </Border>
+        <StackPanel Grid.Row="1">
+            <!-- ASTER Kernel Driver Conflict Banner -->
+            <Border Background="#7F1D1D"
+                    BorderBrush="#EF4444"
+                    BorderThickness="0,0,0,1"
+                    Padding="18,9"
+                    Visibility="{Binding EnginePanel.HasAsterConflict, Converter={StaticResource BoolToVis}}">
+                <TextBlock Text="{Binding EnginePanel.AsterConflictText}" FontSize="12.5" FontWeight="SemiBold" Foreground="#FEE2E2" TextWrapping="Wrap"/>
+            </Border>
+
+            <!-- Live Identify Banner -->
+            <Border Background="#1E3A8A"
+                    BorderBrush="#3B82F6"
+                    BorderThickness="0,0,0,1"
+                    Padding="18,9"
+                    Visibility="{Binding IsIdentifying, Converter={StaticResource BoolToVis}}">
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="Auto"/>
+                    </Grid.ColumnDefinitions>
+                    <TextBlock Text="{Binding IdentifyBannerText}" FontSize="13" FontWeight="SemiBold" Foreground="#EFF6FF" VerticalAlignment="Center"/>
+                    <Button Grid.Column="1" Content="Cancel (Esc)" Style="{StaticResource DarkButton}" Command="{Binding CancelIdentifyCommand}"/>
+                </Grid>
+            </Border>
+        </StackPanel>
 
         <!-- Main Tabs -->
         <TabControl Grid.Row="2" Background="#0F172A" BorderThickness="0" Margin="14,10,14,8">

@@ -33,7 +33,8 @@ public sealed class RawInputListenerService : IDisposable
         "TERMINPUT",
         "TERMDD",
         "ROOT#RDP",
-        "VID_0000&PID_0000"
+        "VID_0000&PID_0000",
+        "MUTENX_DEVICE"
     ];
 
     private HwndSource? _hwndSource;

@@ -27,7 +27,8 @@ public sealed class DeviceService
         "TERMINPUT",
         "TERMDD",
         "ROOT#RDP",
-        "VID_0000&PID_0000"
+        "VID_0000&PID_0000",
+        "MUTENX_DEVICE"
     ];
 
     public IReadOnlyList<MonitorInfo> GetMonitors()

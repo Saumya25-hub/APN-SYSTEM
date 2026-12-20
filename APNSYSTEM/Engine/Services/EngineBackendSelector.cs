@@ -53,6 +53,16 @@ public sealed class EngineBackendSelector
             warnings.Add("Current process is running as standard user (asInvoker). UAC elevation will be requested only for Engine service install / Apply.");
         }
 
+        bool asterRunning = cap.Services.Any(s =>
+            (s.Name.Equals("MUTENX_SERVICE", StringComparison.OrdinalIgnoreCase) ||
+             s.Name.Equals("MUTESV_SERVICE", StringComparison.OrdinalIgnoreCase)) &&
+            s.Status.Equals("Running", StringComparison.OrdinalIgnoreCase));
+        if (asterRunning)
+        {
+            warnings.Add("CRITICAL CONFLICT: ASTER kernel driver (MUTENX_SERVICE / mutenx.sys) is RUNNING! It hijacks physical USB keyboards/mice and renames them to #MUTENX_DEVICE#0000, breaking Raw Input Identify and VMware USB passthrough. Click 'Disable the ASTER services' in ASTER and reboot PC.");
+            nextActions.Insert(0, "Open ASTER -> General settings -> 'Disable the ASTER services' -> Restart PC so real USB HID keyboards/mice appear.");
+        }
+
         if (isServer)
         {
             reasons.Add($"Windows Server detected ({cap.Caption}, build {cap.BuildNumber}.{cap.UpdateBuildRevision}).");
