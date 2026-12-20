@@ -303,6 +303,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     public ObservableCollection<SpareDeviceItem> SpareMice { get; } = [];
     public ObservableCollection<SeatViewModel> Seats { get; } = [];
     public ObservableCollection<StudentViewModel> Students { get; } = [];
+    public EnginePanelViewModel EnginePanel { get; } = new();
 
     public string ConfigFilePath => _configService.ConfigFilePath;
     public string ConfigDirectory => _configService.ConfigDirectory;

@@ -62,6 +62,9 @@ dotnet build APNSYSTEM.slnx -c Debug
 # Run Phase E6 full automated E0-E5 verification harness (target: 3 physical seats)
 powershell -ExecutionPolicy Bypass -File .\scripts\verify-engine-e6.ps1 -TargetSeats 3
 
+# Enable Hyper-V for isolated multi-desktop seats on Windows 10/11 Pro/Edu/Ent (Admin + reboot)
+powershell -ExecutionPolicy Bypass -File .\scripts\enable-hyperv.ps1
+
 # Emergency standalone recovery (works even if UI/service is crashed)
 powershell -ExecutionPolicy Bypass -File .\scripts\emergency-restore.ps1
 ```
