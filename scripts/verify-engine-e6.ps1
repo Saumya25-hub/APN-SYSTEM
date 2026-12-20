@@ -1,6 +1,6 @@
 ﻿<#
 .SYNOPSIS
-    APNSYSTEM Phase E6 — Automated End-to-End Engine Verification Harness (E0-E5).
+    APNSYSTEM Phase E6 - Automated End-to-End Engine Verification Harness (E0-E5).
     Zero destructive actions. Verifies OS scan, IPC security, consent gates,
     WTS sessions, CCD display validation (current/extend/clone), Raw Input 3-seat readiness,
     and Emergency Restore / Safe Bypass recovery.
@@ -73,7 +73,7 @@ function Invoke-ApnIpc([string]$Command, $Payload = $null, [int]$ProtocolVersion
 }
 
 Write-Host "=========================================================" -ForegroundColor Cyan
-Write-Host " APNSYSTEM Phase E6 — Automated Engine Verification" -ForegroundColor Cyan
+Write-Host " APNSYSTEM Phase E6 - Automated Engine Verification" -ForegroundColor Cyan
 Write-Host " Target Seats: $TargetSeats | Repo: $RepoRoot" -ForegroundColor Cyan
 Write-Host "=========================================================" -ForegroundColor Cyan
 

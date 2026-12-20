@@ -165,12 +165,14 @@ public sealed class RawInputListenerService : IDisposable
                 return;
             }
 
-            // For mouse, require an actual button click so accidental cursor drift doesn't mis-identify
+            // For mouse, match BUTTON_DOWN only (bitmask 0x0155) so releasing the click
+            // that pressed the "Identify" button or cursor drift never mis-identifies a mouse.
             if (_targetKind == IdentifyDeviceKind.Mouse)
             {
                 IntPtr dataPtr = IntPtr.Add(buffer, (int)headerSize);
                 RawMouse mouse = Marshal.PtrToStructure<RawMouse>(dataPtr);
-                if (mouse.usButtonFlags == 0)
+                const ushort buttonDownMask = 0x0001 | 0x0004 | 0x0010 | 0x0040 | 0x0100;
+                if ((mouse.usButtonFlags & buttonDownMask) == 0)
                 {
                     return;
                 }
@@ -254,12 +256,13 @@ public sealed class RawInputListenerService : IDisposable
         public IntPtr wParam;
     }
 
-    [StructLayout(LayoutKind.Sequential)]
+    // RAWMOUSE uses a C union at offset 4 (ulButtons overlaps usButtonFlags + usButtonData)
+    [StructLayout(LayoutKind.Explicit)]
     private struct RawMouse
     {
-        public ushort usFlags;
-        public uint ulButtons;
-        public ushort usButtonFlags;
-        public ushort usButtonData;
+        [FieldOffset(0)] public ushort usFlags;
+        [FieldOffset(4)] public uint ulButtons;
+        [FieldOffset(4)] public ushort usButtonFlags;
+        [FieldOffset(6)] public ushort usButtonData;
     }
 }
