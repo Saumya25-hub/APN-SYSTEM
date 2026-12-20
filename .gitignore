@@ -1,0 +1,23 @@
+# Visual Studio / .NET build outputs
+.vs/
+bin/
+obj/
+*.user
+*.suo
+*.userosscache
+*.sln.docstates
+*.tmp
+*.bak
+
+# Runtime generated reports & local state
+report.json
+engine-scan.json
+consent.json
+engine-audit.log
+config/
+engine-data/
+
+# OS files
+Thumbs.db
+Desktop.ini
+.DS_Store

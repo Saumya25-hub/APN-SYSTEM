@@ -1,0 +1,508 @@
+<Window x:Class="APNSYSTEM.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+        xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+        xmlns:vm="clr-namespace:APNSYSTEM.ViewModels"
+        mc:Ignorable="d"
+        Title="APNSYSTEM — Multiseat Control Panel"
+        Height="800"
+        Width="1220"
+        MinHeight="640"
+        MinWidth="960"
+        WindowStartupLocation="CenterScreen"
+        Background="#0F172A"
+        Foreground="#F8FAFC"
+        FontFamily="Segoe UI"
+        PreviewKeyDown="Window_PreviewKeyDown"
+        Closing="Window_Closing">
+
+    <Window.Resources>
+        <BooleanToVisibilityConverter x:Key="BoolToVis"/>
+
+        <Style x:Key="PanelBorder" TargetType="Border">
+            <Setter Property="Background" Value="#1E293B"/>
+            <Setter Property="BorderBrush" Value="#334155"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="CornerRadius" Value="8"/>
+        </Style>
+
+        <Style x:Key="SectionLabel" TargetType="TextBlock">
+            <Setter Property="FontSize" Value="11"/>
+            <Setter Property="FontWeight" Value="Bold"/>
+            <Setter Property="Foreground" Value="#94A3B8"/>
+        </Style>
+
+        <Style x:Key="DarkButton" TargetType="Button">
+            <Setter Property="Background" Value="#334155"/>
+            <Setter Property="Foreground" Value="#F8FAFC"/>
+            <Setter Property="BorderBrush" Value="#475569"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="Padding" Value="12,6"/>
+            <Setter Property="FontSize" Value="12"/>
+            <Setter Property="FontWeight" Value="SemiBold"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border Background="{TemplateBinding Background}"
+                                BorderBrush="{TemplateBinding BorderBrush}"
+                                BorderThickness="{TemplateBinding BorderThickness}"
+                                CornerRadius="5"
+                                Padding="{TemplateBinding Padding}">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter Property="Opacity" Value="0.9"/>
+                            </Trigger>
+                            <Trigger Property="IsPressed" Value="True">
+                                <Setter Property="Opacity" Value="0.72"/>
+                            </Trigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter Property="Opacity" Value="0.45"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <Style x:Key="PrimaryButton" TargetType="Button" BasedOn="{StaticResource DarkButton}">
+            <Setter Property="Background" Value="#2563EB"/>
+            <Setter Property="BorderBrush" Value="#3B82F6"/>
+        </Style>
+
+        <Style x:Key="SuccessButton" TargetType="Button" BasedOn="{StaticResource DarkButton}">
+            <Setter Property="Background" Value="#16A34A"/>
+            <Setter Property="BorderBrush" Value="#22C55E"/>
+        </Style>
+
+        <Style x:Key="GhostDangerButton" TargetType="Button" BasedOn="{StaticResource DarkButton}">
+            <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="BorderBrush" Value="#475569"/>
+            <Setter Property="Foreground" Value="#FCA5A5"/>
+            <Setter Property="Padding" Value="8,3"/>
+            <Setter Property="FontSize" Value="11"/>
+        </Style>
+
+        <Style x:Key="DarkTextBox" TargetType="TextBox">
+            <Setter Property="Background" Value="#0F172A"/>
+            <Setter Property="Foreground" Value="#F8FAFC"/>
+            <Setter Property="BorderBrush" Value="#475569"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="Padding" Value="8,5"/>
+            <Setter Property="FontSize" Value="12"/>
+            <Setter Property="CaretBrush" Value="#F8FAFC"/>
+        </Style>
+
+        <Style TargetType="TabItem">
+            <Setter Property="Foreground" Value="#94A3B8"/>
+            <Setter Property="FontSize" Value="13"/>
+            <Setter Property="FontWeight" Value="SemiBold"/>
+            <Setter Property="Padding" Value="16,8"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="TabItem">
+                        <Border x:Name="TabBorder"
+                                Background="#1E293B"
+                                BorderBrush="#334155"
+                                BorderThickness="1,1,1,0"
+                                CornerRadius="6,6,0,0"
+                                Margin="0,0,4,0"
+                                Padding="{TemplateBinding Padding}">
+                            <ContentPresenter ContentSource="Header" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsSelected" Value="True">
+                                <Setter TargetName="TabBorder" Property="Background" Value="#0F172A"/>
+                                <Setter TargetName="TabBorder" Property="BorderBrush" Value="#3B82F6"/>
+                                <Setter TargetName="TabBorder" Property="BorderThickness" Value="1,2,1,0"/>
+                                <Setter Property="Foreground" Value="#F8FAFC"/>
+                            </Trigger>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter Property="Foreground" Value="#F8FAFC"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <DataTemplate x:Key="SpareDeviceTemplate" DataType="{x:Type vm:SpareDeviceItem}">
+            <Border Background="#0F172A"
+                    BorderBrush="#334155"
+                    BorderThickness="1"
+                    CornerRadius="6"
+                    Padding="8,6"
+                    Margin="0,0,0,6"
+                    Cursor="Hand"
+                    MouseMove="SpareDevice_MouseMove"
+                    ToolTip="Drag onto any Seat card on the right">
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto"/>
+                        <ColumnDefinition Width="*"/>
+                    </Grid.ColumnDefinitions>
+                    <Border Background="#1D4ED8" CornerRadius="4" Padding="6,2" Margin="0,0,8,0" VerticalAlignment="Center">
+                        <TextBlock Text="{Binding KindTag}" FontSize="10" FontWeight="Bold" Foreground="#EFF6FF"/>
+                    </Border>
+                    <StackPanel Grid.Column="1">
+                        <TextBlock Text="{Binding Title}" FontSize="12" FontWeight="SemiBold" Foreground="#F8FAFC"/>
+                        <TextBlock Text="{Binding Subtitle}" FontSize="10.5" Foreground="#94A3B8" TextTrimming="CharacterEllipsis"/>
+                    </StackPanel>
+                </Grid>
+            </Border>
+        </DataTemplate>
+    </Window.Resources>
+
+    <Grid>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+            <RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
+
+        <!-- Top Header -->
+        <Border Grid.Row="0" Background="#0B1120" BorderBrush="#1E293B" BorderThickness="0,0,0,1" Padding="18,10">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                    <Border Background="#2563EB" CornerRadius="6" Padding="8,4" Margin="0,0,10,0">
+                        <TextBlock Text="APN" FontWeight="Bold" FontSize="13" Foreground="White"/>
+                    </Border>
+                    <StackPanel>
+                        <TextBlock Text="APNSYSTEM Control Panel" FontSize="16" FontWeight="Bold" Foreground="#F8FAFC"/>
+                        <TextBlock Text="Multiseat Hardware Manager — Phase 2 (Seat Manager + Raw Input Identify)" FontSize="11" Foreground="#94A3B8"/>
+                    </StackPanel>
+                </StackPanel>
+
+                <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                    <Border Background="#1E293B" BorderBrush="#334155" BorderThickness="1" CornerRadius="5" Padding="10,5" Margin="0,0,10,0">
+                        <TextBlock Text="{Binding ReadySeatsCount, StringFormat='Ready Seats: {0}'}" FontSize="12" FontWeight="SemiBold" Foreground="#4ADE80"/>
+                    </Border>
+                    <Border Background="#451A03" BorderBrush="#D97706" BorderThickness="1" CornerRadius="5" Padding="10,5" Margin="0,0,10,0"
+                            Visibility="{Binding IsDirty, Converter={StaticResource BoolToVis}}">
+                        <TextBlock Text="Unsaved changes" FontSize="11" FontWeight="SemiBold" Foreground="#FCD34D"/>
+                    </Border>
+                    <Button Content="Refresh Hardware" Style="{StaticResource DarkButton}" Command="{Binding RefreshCommand}"/>
+                </StackPanel>
+            </Grid>
+        </Border>
+
+        <!-- Live Identify Banner -->
+        <Border Grid.Row="1"
+                Background="#1E3A8A"
+                BorderBrush="#3B82F6"
+                BorderThickness="0,0,0,1"
+                Padding="18,9"
+                Visibility="{Binding IsIdentifying, Converter={StaticResource BoolToVis}}">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+                <TextBlock Text="{Binding IdentifyBannerText}" FontSize="13" FontWeight="SemiBold" Foreground="#EFF6FF" VerticalAlignment="Center"/>
+                <Button Grid.Column="1" Content="Cancel (Esc)" Style="{StaticResource DarkButton}" Command="{Binding CancelIdentifyCommand}"/>
+            </Grid>
+        </Border>
+
+        <!-- Main Tabs -->
+        <TabControl Grid.Row="2" Background="#0F172A" BorderThickness="0" Margin="14,10,14,8">
+            <!-- TAB 1: SEATS -->
+            <TabItem Header="Seats">
+                <Grid Margin="0,10,0,0">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="300"/>
+                        <ColumnDefinition Width="*"/>
+                    </Grid.ColumnDefinitions>
+
+                    <!-- Left: SYSTEM / Spare Devices -->
+                    <Border Grid.Column="0" Style="{StaticResource PanelBorder}" Padding="12" Margin="0,0,12,0">
+                        <DockPanel>
+                            <StackPanel DockPanel.Dock="Top" Margin="0,0,0,10">
+                                <TextBlock Text="SYSTEM — SPARE DEVICES" Style="{StaticResource SectionLabel}"/>
+                                <TextBlock Text="Drag any device onto a seat card, or use Identify." FontSize="11" Foreground="#64748B" Margin="0,2,0,0" TextWrapping="Wrap"/>
+                            </StackPanel>
+
+                            <ScrollViewer VerticalScrollBarVisibility="Auto">
+                                <StackPanel>
+                                    <TextBlock Text="{Binding SpareMonitors.Count, StringFormat='MONITORS ({0})'}" FontSize="11" FontWeight="Bold" Foreground="#93C5FD" Margin="0,4,0,6"/>
+                                    <ItemsControl ItemsSource="{Binding SpareMonitors}" ItemTemplate="{StaticResource SpareDeviceTemplate}"/>
+
+                                    <TextBlock Text="{Binding SpareKeyboards.Count, StringFormat='KEYBOARDS — RAW INPUT ({0})'}" FontSize="11" FontWeight="Bold" Foreground="#93C5FD" Margin="0,10,0,6"/>
+                                    <ItemsControl ItemsSource="{Binding SpareKeyboards}" ItemTemplate="{StaticResource SpareDeviceTemplate}"/>
+
+                                    <TextBlock Text="{Binding SpareMice.Count, StringFormat='MICE — RAW INPUT ({0})'}" FontSize="11" FontWeight="Bold" Foreground="#93C5FD" Margin="0,10,0,6"/>
+                                    <ItemsControl ItemsSource="{Binding SpareMice}" ItemTemplate="{StaticResource SpareDeviceTemplate}"/>
+                                </StackPanel>
+                            </ScrollViewer>
+                        </DockPanel>
+                    </Border>
+
+                    <!-- Right: Seats Workspace -->
+                    <Border Grid.Column="1" Style="{StaticResource PanelBorder}" Padding="12">
+                        <DockPanel>
+                            <Grid DockPanel.Dock="Top" Margin="0,0,0,10">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                </Grid.ColumnDefinitions>
+                                <StackPanel>
+                                    <TextBlock Text="CONFIGURED SEATS" Style="{StaticResource SectionLabel}"/>
+                                    <TextBlock Text="Each seat binds 1 Monitor + 1 Keyboard + 1 Mouse + 1 Student profile." FontSize="11" Foreground="#64748B" Margin="0,2,0,0"/>
+                                </StackPanel>
+                                <Button Grid.Column="1" Content="+ Add Seat" Style="{StaticResource PrimaryButton}" Command="{Binding AddSeatCommand}"/>
+                            </Grid>
+
+                            <ScrollViewer VerticalScrollBarVisibility="Auto">
+                                <ItemsControl ItemsSource="{Binding Seats}">
+                                    <ItemsControl.ItemsPanel>
+                                        <ItemsPanelTemplate>
+                                            <WrapPanel Orientation="Horizontal"/>
+                                        </ItemsPanelTemplate>
+                                    </ItemsControl.ItemsPanel>
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate DataType="{x:Type vm:SeatViewModel}">
+                                            <Border Width="286"
+                                                    Background="#0F172A"
+                                                    BorderBrush="#334155"
+                                                    BorderThickness="1"
+                                                    CornerRadius="8"
+                                                    Padding="12"
+                                                    Margin="0,0,12,12"
+                                                    AllowDrop="True"
+                                                    DragOver="SeatCard_DragOver"
+                                                    Drop="SeatCard_Drop">
+                                                <StackPanel>
+                                                    <!-- Seat Header -->
+                                                    <Grid Margin="0,0,0,8">
+                                                        <Grid.ColumnDefinitions>
+                                                            <ColumnDefinition Width="*"/>
+                                                            <ColumnDefinition Width="Auto"/>
+                                                            <ColumnDefinition Width="Auto"/>
+                                                        </Grid.ColumnDefinitions>
+                                                        <CheckBox IsChecked="{Binding IsEnabled}" VerticalAlignment="Center" Foreground="#F8FAFC" FontWeight="Bold" FontSize="13" Content="{Binding Name}"/>
+                                                        <Border Grid.Column="1" CornerRadius="4" Padding="7,2" Margin="6,0" Background="#1E293B" BorderBrush="#475569" BorderThickness="1">
+                                                            <TextBlock Text="{Binding StatusLabel}" FontSize="10" FontWeight="SemiBold" Foreground="#CBD5E1"/>
+                                                        </Border>
+                                                        <Button Grid.Column="2" Content="Remove" Style="{StaticResource GhostDangerButton}"
+                                                                Command="{Binding DataContext.RemoveSeatCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                                                CommandParameter="{Binding}"/>
+                                                    </Grid>
+
+                                                    <!-- Monitor Slot -->
+                                                    <Border Background="#1E293B" CornerRadius="5" Padding="8,6" Margin="0,0,0,6">
+                                                        <Grid>
+                                                            <Grid.ColumnDefinitions>
+                                                                <ColumnDefinition Width="*"/>
+                                                                <ColumnDefinition Width="Auto"/>
+                                                            </Grid.ColumnDefinitions>
+                                                            <StackPanel>
+                                                                <TextBlock Text="MONITOR" FontSize="9.5" FontWeight="Bold" Foreground="#60A5FA"/>
+                                                                <TextBlock Text="{Binding MonitorSummary}" FontSize="11.5" Foreground="#E2E8F0" TextWrapping="Wrap"/>
+                                                            </StackPanel>
+                                                            <Button Grid.Column="1" Content="×" Padding="6,2" FontSize="11" Style="{StaticResource DarkButton}"
+                                                                    Visibility="{Binding HasMonitor, Converter={StaticResource BoolToVis}}"
+                                                                    Command="{Binding DataContext.UnassignMonitorCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                                                    CommandParameter="{Binding}"/>
+                                                        </Grid>
+                                                    </Border>
+
+                                                    <!-- Keyboard Slot -->
+                                                    <Border Background="#1E293B" CornerRadius="5" Padding="8,6" Margin="0,0,0,6">
+                                                        <Grid>
+                                                            <Grid.ColumnDefinitions>
+                                                                <ColumnDefinition Width="*"/>
+                                                                <ColumnDefinition Width="Auto"/>
+                                                            </Grid.ColumnDefinitions>
+                                                            <StackPanel Margin="0,0,6,0">
+                                                                <TextBlock Text="KEYBOARD" FontSize="9.5" FontWeight="Bold" Foreground="#60A5FA"/>
+                                                                <TextBlock Text="{Binding KeyboardSummary}" FontSize="11" Foreground="#E2E8F0" TextTrimming="CharacterEllipsis" ToolTip="{Binding KeyboardDeviceId}"/>
+                                                            </StackPanel>
+                                                            <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                                                                <Button Content="Identify" Padding="7,3" FontSize="10.5" Style="{StaticResource PrimaryButton}" Margin="0,0,4,0"
+                                                                        Command="{Binding DataContext.IdentifyKeyboardCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                                                        CommandParameter="{Binding}"/>
+                                                                <Button Content="×" Padding="6,2" FontSize="11" Style="{StaticResource DarkButton}"
+                                                                        Visibility="{Binding HasKeyboard, Converter={StaticResource BoolToVis}}"
+                                                                        Command="{Binding DataContext.UnassignKeyboardCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                                                        CommandParameter="{Binding}"/>
+                                                            </StackPanel>
+                                                        </Grid>
+                                                    </Border>
+
+                                                    <!-- Mouse Slot -->
+                                                    <Border Background="#1E293B" CornerRadius="5" Padding="8,6" Margin="0,0,0,6">
+                                                        <Grid>
+                                                            <Grid.ColumnDefinitions>
+                                                                <ColumnDefinition Width="*"/>
+                                                                <ColumnDefinition Width="Auto"/>
+                                                            </Grid.ColumnDefinitions>
+                                                            <StackPanel Margin="0,0,6,0">
+                                                                <TextBlock Text="MOUSE" FontSize="9.5" FontWeight="Bold" Foreground="#60A5FA"/>
+                                                                <TextBlock Text="{Binding MouseSummary}" FontSize="11" Foreground="#E2E8F0" TextTrimming="CharacterEllipsis" ToolTip="{Binding MouseDeviceId}"/>
+                                                            </StackPanel>
+                                                            <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                                                                <Button Content="Identify" Padding="7,3" FontSize="10.5" Style="{StaticResource PrimaryButton}" Margin="0,0,4,0"
+                                                                        Command="{Binding DataContext.IdentifyMouseCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                                                        CommandParameter="{Binding}"/>
+                                                                <Button Content="×" Padding="6,2" FontSize="11" Style="{StaticResource DarkButton}"
+                                                                        Visibility="{Binding HasMouse, Converter={StaticResource BoolToVis}}"
+                                                                        Command="{Binding DataContext.UnassignMouseCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                                                        CommandParameter="{Binding}"/>
+                                                            </StackPanel>
+                                                        </Grid>
+                                                    </Border>
+
+                                                    <!-- Student Assignment -->
+                                                    <Border Background="#1E293B" CornerRadius="5" Padding="8,6" Margin="0,0,0,6">
+                                                        <StackPanel>
+                                                            <TextBlock Text="STUDENT PROFILE" FontSize="9.5" FontWeight="Bold" Foreground="#60A5FA" Margin="0,0,0,3"/>
+                                                            <ComboBox ItemsSource="{Binding DataContext.Students, RelativeSource={RelativeSource AncestorType=Window}}"
+                                                                      SelectedValue="{Binding AssignedStudentId, Mode=TwoWay}"
+                                                                      SelectedValuePath="Id"
+                                                                      DisplayMemberPath="DisplayLabel"
+                                                                      FontSize="11.5"/>
+                                                        </StackPanel>
+                                                    </Border>
+
+                                                    <Button Content="Clear Devices" Style="{StaticResource DarkButton}" Padding="8,4" FontSize="11"
+                                                            Command="{Binding DataContext.ClearSeatCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                                            CommandParameter="{Binding}"/>
+                                                </StackPanel>
+                                            </Border>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                            </ScrollViewer>
+                        </DockPanel>
+                    </Border>
+                </Grid>
+            </TabItem>
+
+            <!-- TAB 2: STUDENTS -->
+            <TabItem Header="Students">
+                <Grid Margin="0,10,0,0">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="320"/>
+                        <ColumnDefinition Width="*"/>
+                    </Grid.ColumnDefinitions>
+
+                    <Border Grid.Column="0" Style="{StaticResource PanelBorder}" Padding="12" Margin="0,0,12,0">
+                        <DockPanel>
+                            <Grid DockPanel.Dock="Top" Margin="0,0,0,10">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Text="STUDENT PROFILES" Style="{StaticResource SectionLabel}" VerticalAlignment="Center"/>
+                                <Button Grid.Column="1" Content="+ Add" Style="{StaticResource PrimaryButton}" Padding="10,4" Command="{Binding AddStudentCommand}"/>
+                            </Grid>
+                            <Button DockPanel.Dock="Bottom" Content="Remove Selected" Style="{StaticResource GhostDangerButton}" Margin="0,8,0,0" Command="{Binding RemoveStudentCommand}"/>
+                            <ListBox ItemsSource="{Binding Students}" SelectedItem="{Binding SelectedStudent}"
+                                     Background="#0F172A" Foreground="#F8FAFC" BorderBrush="#334155" DisplayMemberPath="DisplayLabel"/>
+                        </DockPanel>
+                    </Border>
+
+                    <Border Grid.Column="1" Style="{StaticResource PanelBorder}" Padding="18">
+                        <StackPanel DataContext="{Binding SelectedStudent}">
+                            <TextBlock Text="PROFILE DETAILS &amp; PHASE 4 POLICY FLAGS" Style="{StaticResource SectionLabel}" Margin="0,0,0,12"/>
+
+                            <TextBlock Text="Windows Username (e.g. stu1)" FontSize="11" Foreground="#94A3B8" Margin="0,0,0,3"/>
+                            <TextBox Text="{Binding Username, UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource DarkTextBox}" Margin="0,0,0,10"/>
+
+                            <TextBlock Text="Display Name" FontSize="11" Foreground="#94A3B8" Margin="0,0,0,3"/>
+                            <TextBox Text="{Binding DisplayName, UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource DarkTextBox}" Margin="0,0,0,10"/>
+
+                            <TextBlock Text="Assigned Home Folder" FontSize="11" Foreground="#94A3B8" Margin="0,0,0,3"/>
+                            <TextBox Text="{Binding HomeFolderPath, UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource DarkTextBox}" Margin="0,0,0,10"/>
+
+                            <TextBlock Text="Default Template Folder (for reset)" FontSize="11" Foreground="#94A3B8" Margin="0,0,0,3"/>
+                            <TextBox Text="{Binding DefaultTemplatePath, UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource DarkTextBox}" Margin="0,0,0,16"/>
+
+                            <TextBlock Text="Student Lock Restrictions (Applied in Phase 4)" Style="{StaticResource SectionLabel}" Margin="0,0,0,8"/>
+                            <CheckBox Content="Block software installation" IsChecked="{Binding LockSoftwareInstall}" Foreground="#E2E8F0" Margin="0,0,0,6"/>
+                            <CheckBox Content="Hide other drives and student folders" IsChecked="{Binding HideOtherDrives}" Foreground="#E2E8F0" Margin="0,0,0,6"/>
+                            <CheckBox Content="Disable Task Manager" IsChecked="{Binding DisableTaskManager}" Foreground="#E2E8F0" Margin="0,0,0,6"/>
+                            <CheckBox Content="Disable Control Panel / Settings access" IsChecked="{Binding DisableControlPanel}" Foreground="#E2E8F0"/>
+                        </StackPanel>
+                    </Border>
+                </Grid>
+            </TabItem>
+
+            <!-- TAB 3: SETTINGS -->
+            <TabItem Header="Settings">
+                <Border Style="{StaticResource PanelBorder}" Padding="18" Margin="0,10,0,0">
+                    <ScrollViewer VerticalScrollBarVisibility="Auto">
+                        <StackPanel MaxWidth="720" HorizontalAlignment="Left">
+                            <TextBlock Text="CAPACITY &amp; HARDWARE" Style="{StaticResource SectionLabel}" Margin="0,0,0,8"/>
+                            <TextBlock Text="{Binding CpuSummary, StringFormat='CPU: {0}'}" FontSize="12.5" Foreground="#E2E8F0" Margin="0,0,0,4"/>
+                            <TextBlock Text="{Binding RamSummary, StringFormat='Memory: {0}'}" FontSize="12.5" Foreground="#E2E8F0" Margin="0,0,0,4"/>
+                            <TextBlock Text="{Binding GpuSummary, StringFormat='GPU: {0}'}" FontSize="12.5" Foreground="#E2E8F0" Margin="0,0,0,12"/>
+
+                            <StackPanel Orientation="Horizontal" Margin="0,0,0,18">
+                                <TextBlock Text="Extra USB display adapters:" FontSize="12.5" Foreground="#CBD5E1" VerticalAlignment="Center" Margin="0,0,10,0"/>
+                                <TextBox Text="{Binding ExtraUsbDisplayAdapters, UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource DarkTextBox}" Width="70" HorizontalContentAlignment="Center"/>
+                            </StackPanel>
+
+                            <TextBlock Text="CONFIGURATION STORAGE" Style="{StaticResource SectionLabel}" Margin="0,0,0,8"/>
+                            <TextBlock Text="{Binding ConfigFilePath}" FontSize="12" Foreground="#93C5FD" Margin="0,0,0,8" TextWrapping="Wrap"/>
+                            <StackPanel Orientation="Horizontal" Margin="0,0,0,20">
+                                <Button Content="Open Config Folder" Style="{StaticResource DarkButton}" Command="{Binding OpenConfigFolderCommand}" Margin="0,0,10,0"/>
+                                <Button Content="Export Hardware Report (report.json)" Style="{StaticResource DarkButton}" Command="{Binding ExportReportCommand}"/>
+                            </StackPanel>
+
+                            <TextBlock Text="ENGINE OPTIONS (ACTIVE AFTER PHASE 3)" Style="{StaticResource SectionLabel}" Margin="0,0,0,8"/>
+                            <CheckBox Content="Start APNSYSTEM with Windows (Phase 3)" IsChecked="{Binding AutoStartWithWindows}" Foreground="#E2E8F0" Margin="0,0,0,6"/>
+                            <CheckBox Content="Auto-apply seat mapping on boot (Phase 3)" IsChecked="{Binding AutoApplyOnBoot}" Foreground="#E2E8F0" Margin="0,0,0,6"/>
+                            <CheckBox Content="Write diagnostic logs" IsChecked="{Binding LogDiagnostics}" Foreground="#E2E8F0"/>
+                        </StackPanel>
+                    </ScrollViewer>
+                </Border>
+            </TabItem>
+
+            <!-- TAB 4: ABOUT -->
+            <TabItem Header="About">
+                <Border Style="{StaticResource PanelBorder}" Padding="20" Margin="0,10,0,0">
+                    <StackPanel MaxWidth="740" HorizontalAlignment="Left">
+                        <TextBlock Text="APNSYSTEM — Multiseat Control Panel" FontSize="20" FontWeight="Bold" Foreground="#F8FAFC" Margin="0,0,0,6"/>
+                        <TextBlock Text="Version 0.2.0 (Phase 2 — Seat Manager)" FontSize="12.5" Foreground="#60A5FA" Margin="0,0,0,14"/>
+                        <TextBlock Text="Built on .NET 10 WPF with WMI hardware inspection, EnumDisplayMonitors, Raw Input device enumeration, real WM_INPUT device identification, atomic JSON config storage (%ProgramData%\APNSYSTEM\config.json with backup), and student profile management."
+                                   FontSize="12.5" Foreground="#CBD5E1" TextWrapping="Wrap" Margin="0,0,0,16"/>
+
+                        <TextBlock Text="PROJECT STATUS" Style="{StaticResource SectionLabel}" Margin="0,0,0,8"/>
+                        <TextBlock Text="• Phase 0 — Feasibility Test (Windows Edition + 2-user RDP test): Pending user verification" FontSize="12" Foreground="#FCD34D" Margin="0,0,0,4"/>
+                        <TextBlock Text="• Phase 1 — Capacity Checker &amp; Device Lister: Complete" FontSize="12" Foreground="#4ADE80" Margin="0,0,0,4"/>
+                        <TextBlock Text="• Phase 2 — Seat Manager UI, Drag-Drop, WM_INPUT Identify, Atomic Config: Complete" FontSize="12" Foreground="#4ADE80" Margin="0,0,0,4"/>
+                        <TextBlock Text="• Phase 3 — Real Multi-Session Engine &amp; Input Routing: Depends on Phase 0" FontSize="12" Foreground="#94A3B8" Margin="0,0,0,4"/>
+                        <TextBlock Text="• Phase 4 — Student Lock Policies &amp; Teacher Controls: Planned" FontSize="12" Foreground="#94A3B8"/>
+                    </StackPanel>
+                </Border>
+            </TabItem>
+        </TabControl>
+
+        <!-- Bottom Status & Action Bar -->
+        <Border Grid.Row="3" Background="#0B1120" BorderBrush="#1E293B" BorderThickness="0,1,0,0" Padding="18,10">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+                <StackPanel VerticalAlignment="Center" Margin="0,0,14,0">
+                    <TextBlock Text="{Binding CapacitySummaryText}" FontSize="12.5" FontWeight="SemiBold" Foreground="#4ADE80"/>
+                    <TextBlock Text="{Binding StatusMessage}" FontSize="11.5" Foreground="#94A3B8" TextTrimming="CharacterEllipsis" Margin="0,2,0,0"/>
+                </StackPanel>
+                <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                    <Button Content="Apply (Save Config)" Style="{StaticResource SuccessButton}" Command="{Binding ApplyCommand}" Margin="0,0,8,0"/>
+                    <Button Content="Help" Style="{StaticResource DarkButton}" Click="HelpButton_Click" Margin="0,0,8,0"/>
+                    <Button Content="Exit" Style="{StaticResource DarkButton}" Click="ExitButton_Click"/>
+                </StackPanel>
+            </Grid>
+        </Border>
+    </Grid>
+</Window>
