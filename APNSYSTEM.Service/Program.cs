@@ -10,6 +10,8 @@ string pipeSecurityMode = consoleMode ? "DEV_CURRENT_USER_ONLY" : "SERVICE_SY_BA
 
 var engineHost = new EngineHost();
 var auditLogger = new AuditLogger(engineHost.ConsentService.AuditLogPath);
+var isolationEngine = new StudentIsolationEngine(auditLogger, engineHost.ConsentService.StorageDirectory);
+isolationEngine.RecordStartup();
 
 HostApplicationBuilder builder = Host.CreateApplicationBuilder(args);
 
@@ -23,6 +25,7 @@ if (!consoleMode)
 
 builder.Services.AddSingleton(engineHost);
 builder.Services.AddSingleton(auditLogger);
+builder.Services.AddSingleton(isolationEngine);
 builder.Services.AddSingleton<SessionProcessOrchestrator>();
 builder.Services.AddSingleton<InputRoutingEngine>();
 builder.Services.AddSingleton(sp => new DisplayTopologyEngine(
@@ -34,6 +37,7 @@ builder.Services.AddSingleton(sp => new EngineCommandDispatcher(
     sp.GetRequiredService<SessionProcessOrchestrator>(),
     sp.GetRequiredService<DisplayTopologyEngine>(),
     sp.GetRequiredService<InputRoutingEngine>(),
+    sp.GetRequiredService<StudentIsolationEngine>(),
     runningAsService,
     pipeSecurityMode));
 builder.Services.AddHostedService<SessionWatchdogService>();
@@ -46,4 +50,11 @@ builder.Services.AddHostedService(sp => new NamedPipeIpcServer(
     pipeName: IpcProtocol.PipeName));
 
 using IHost host = builder.Build();
-await host.RunAsync();
+try
+{
+    await host.RunAsync();
+}
+finally
+{
+    isolationEngine.RecordCleanShutdown();
+}

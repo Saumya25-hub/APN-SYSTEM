@@ -14,6 +14,7 @@ public sealed class EngineCommandDispatcher
     private readonly SessionProcessOrchestrator _orchestrator;
     private readonly DisplayTopologyEngine _displayEngine;
     private readonly InputRoutingEngine _inputEngine;
+    private readonly StudentIsolationEngine _isolationEngine;
     private readonly bool _runningAsService;
     private readonly string _pipeSecurityMode;
     private readonly DateTimeOffset _startedAt = DateTimeOffset.Now;
@@ -26,6 +27,7 @@ public sealed class EngineCommandDispatcher
         SessionProcessOrchestrator orchestrator,
         DisplayTopologyEngine displayEngine,
         InputRoutingEngine inputEngine,
+        StudentIsolationEngine isolationEngine,
         bool runningAsService,
         string pipeSecurityMode)
     {
@@ -34,6 +36,7 @@ public sealed class EngineCommandDispatcher
         _orchestrator = orchestrator;
         _displayEngine = displayEngine;
         _inputEngine = inputEngine;
+        _isolationEngine = isolationEngine;
         _runningAsService = runningAsService;
         _pipeSecurityMode = pipeSecurityMode;
     }
@@ -71,6 +74,11 @@ public sealed class EngineCommandDispatcher
                 IpcCommands.BindSeatInput => HandleBindSeatInput(request, callerIdentity),
                 IpcCommands.UnbindSeatInput => HandleUnbindSeatInput(request, callerIdentity),
                 IpcCommands.GetHyperVUsbSpec => HandleGetHyperVUsbSpec(request.RequestId, callerIdentity),
+                IpcCommands.GetSafetyState => HandleGetSafetyState(request.RequestId, callerIdentity),
+                IpcCommands.ProvisionStudentFolder => HandleProvisionStudentFolder(request, callerIdentity),
+                IpcCommands.ResetStudentFolder => HandleResetStudentFolder(request, callerIdentity),
+                IpcCommands.ClearSafeBypass => HandleClearSafeBypass(request.RequestId, callerIdentity),
+                IpcCommands.EmergencyRestore => HandleEmergencyRestore(request.RequestId, callerIdentity),
                 _ => HandleUnknown(request, callerIdentity)
             };
         }
@@ -370,5 +378,94 @@ public sealed class EngineCommandDispatcher
         HyperVUsbBindingSpecResponse spec = _inputEngine.BuildHyperVUsbBindingSpec();
         _auditLogger.Write("INFO", "IPC_GET_HYPERV_USB_SPEC", caller, $"seats={spec.SeatSpecs.Count}");
         return IpcResponse.Success(requestId, spec);
+    }
+
+    private IpcResponse HandleGetSafetyState(string requestId, string caller)
+    {
+        return IpcResponse.Success(requestId, _isolationEngine.GetSafetyState());
+    }
+
+    private IpcResponse HandleProvisionStudentFolder(IpcRequest request, string caller)
+    {
+        if (!_engineHost.ConsentService.IsConsentValid())
+        {
+            _auditLogger.Write("SECURITY", "ACL_BLOCKED_NO_CONSENT", caller, "Blocked provision_student_folder: consent not granted.");
+            return IpcResponse.Failure(request.RequestId, "CONSENT_REQUIRED", "Explicit user consent must be granted before modifying folder ACLs.");
+        }
+
+        if (request.Payload is null)
+        {
+            return IpcResponse.Failure(request.RequestId, "MISSING_PAYLOAD", "ProvisionStudentFolderRequest payload is required.");
+        }
+
+        ProvisionStudentFolderRequest? req = request.Payload.Value.Deserialize<ProvisionStudentFolderRequest>(IpcProtocol.JsonOptions);
+        if (req is null)
+        {
+            return IpcResponse.Failure(request.RequestId, "INVALID_PAYLOAD", "Could not parse ProvisionStudentFolderRequest.");
+        }
+
+        FolderActionResponse res = _isolationEngine.ProvisionStudentFolder(req, caller);
+        return res.Ok
+            ? IpcResponse.Success(request.RequestId, res)
+            : IpcResponse.Failure(request.RequestId, "FOLDER_PROVISION_FAILED", res.Message);
+    }
+
+    private IpcResponse HandleResetStudentFolder(IpcRequest request, string caller)
+    {
+        if (!_engineHost.ConsentService.IsConsentValid())
+        {
+            _auditLogger.Write("SECURITY", "RESET_BLOCKED_NO_CONSENT", caller, "Blocked reset_student_folder: consent not granted.");
+            return IpcResponse.Failure(request.RequestId, "CONSENT_REQUIRED", "Explicit user consent must be granted before resetting student folders.");
+        }
+
+        if (request.Payload is null)
+        {
+            return IpcResponse.Failure(request.RequestId, "MISSING_PAYLOAD", "ResetStudentFolderRequest payload is required.");
+        }
+
+        ResetStudentFolderRequest? req = request.Payload.Value.Deserialize<ResetStudentFolderRequest>(IpcProtocol.JsonOptions);
+        if (req is null)
+        {
+            return IpcResponse.Failure(request.RequestId, "INVALID_PAYLOAD", "Could not parse ResetStudentFolderRequest.");
+        }
+
+        FolderActionResponse res = _isolationEngine.ResetStudentFolder(req, caller);
+        return res.Ok
+            ? IpcResponse.Success(request.RequestId, res)
+            : IpcResponse.Failure(request.RequestId, "FOLDER_RESET_FAILED", res.Message);
+    }
+
+    private IpcResponse HandleClearSafeBypass(string requestId, string caller)
+    {
+        _isolationEngine.ClearSafeBypass(caller);
+        return IpcResponse.Success(requestId, _isolationEngine.GetSafetyState());
+    }
+
+    private IpcResponse HandleEmergencyRestore(string requestId, string caller)
+    {
+        // Safety override: Emergency Restore is ALWAYS allowed even without consent.
+        int stoppedAgents = _orchestrator.ListSeatAgents().Count;
+        _orchestrator.StopAll();
+
+        var (displayReverted, _, _) = _displayEngine.RevertNow(caller, "AUTO");
+
+        int unboundSeats = 0;
+        foreach (var b in _inputEngine.GetTopology().SeatBindings)
+        {
+            if (_inputEngine.UnbindSeatInput(b.SeatNumber, caller)) unboundSeats++;
+        }
+
+        _engineHost.ConsentService.RevokeConsent();
+        _isolationEngine.MarkEmergencyRestore(caller);
+
+        var resp = new EmergencyRestoreResponse(
+            Restored: true,
+            StoppedSeatAgents: stoppedAgents,
+            DisplayReverted: displayReverted,
+            UnboundInputSeats: unboundSeats,
+            ConsentRevoked: true,
+            SafeBypassEnabled: true,
+            Message: "Emergency Restore complete. All seat agents stopped, consent revoked, and Safe Bypass Mode enabled.");
+        return IpcResponse.Success(requestId, resp);
     }
 }

@@ -111,6 +111,13 @@ public static class IpcCommands
     public const string BindSeatInput = "bind_seat_input";
     public const string UnbindSeatInput = "unbind_seat_input";
     public const string GetHyperVUsbSpec = "get_hyperv_usb_spec";
+
+    // Phase E5 — Student Lock, NTFS ACL Isolation & Emergency Restore
+    public const string GetSafetyState = "get_safety_state";
+    public const string ProvisionStudentFolder = "provision_student_folder";
+    public const string ResetStudentFolder = "reset_student_folder";
+    public const string ClearSafeBypass = "clear_safe_bypass";
+    public const string EmergencyRestore = "emergency_restore";
 }
 
 public sealed record IpcRequest(
@@ -281,6 +288,36 @@ public sealed record HyperVUsbBindingSpecResponse(
     string IsolationArchitectureNote,
     bool KernelFilterRequiredForSingleOs,
     IReadOnlyList<HyperVUsbSeatSpecDto> SeatSpecs);
+
+public sealed record SafetyStateResponse(
+    bool SafeBypassMode,
+    int ConsecutiveUncleanBoots,
+    int MaxUncleanBootsBeforeBypass,
+    DateTimeOffset? LastCleanShutdownAt,
+    DateTimeOffset? LastEmergencyRestoreAt,
+    string BootStatePath);
+
+public sealed record ProvisionStudentFolderRequest(
+    string FolderPath,
+    string? WindowsUsername = null);
+
+public sealed record ResetStudentFolderRequest(
+    string StudentFolderPath,
+    string TemplateFolderPath);
+
+public sealed record FolderActionResponse(
+    bool Ok,
+    string FolderPath,
+    string Message);
+
+public sealed record EmergencyRestoreResponse(
+    bool Restored,
+    int StoppedSeatAgents,
+    bool DisplayReverted,
+    int UnboundInputSeats,
+    bool ConsentRevoked,
+    bool SafeBypassEnabled,
+    string Message);
 
 public sealed class EngineIpcClient(string pipeName = IpcProtocol.PipeName)
 {
